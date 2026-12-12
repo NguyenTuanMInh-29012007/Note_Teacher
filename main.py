@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import List, Optional
 
+import certifi
 import pymysql
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
@@ -24,6 +25,12 @@ MYSQL_PORT = int(os.environ.get("MYSQL_PORT", "3306"))
 MYSQL_USER = os.environ.get("MYSQL_USER", "root")
 MYSQL_PASSWORD = os.environ.get("MYSQL_PASSWORD", "")
 MYSQL_DATABASE = os.environ.get("MYSQL_DATABASE", "note_teacher")
+MYSQL_SSL = os.environ.get("MYSQL_SSL", "").lower() in ("1", "true", "yes")
+SSL_KWARGS = (
+    {"ssl_ca": certifi.where(), "ssl_verify_cert": True, "ssl_verify_identity": True}
+    if MYSQL_SSL
+    else {}
+)
 
 app = FastAPI(title="Note Teacher - Sổ gia sư")
 app.add_middleware(
@@ -57,7 +64,7 @@ def db():
 
     conn = None
     last_err = None
-    for h in dict.fromkeys([host, "127.0.0.1", "localhost"]):
+    for h in ([host] if MYSQL_SSL else dict.fromkeys([host, "127.0.0.1", "localhost"])):
         try:
             conn = pymysql.connect(
                 host=h,
@@ -69,6 +76,7 @@ def db():
                 cursorclass=pymysql.cursors.DictCursor,
                 autocommit=False,
                 connect_timeout=5,
+                **SSL_KWARGS,
             )
             break
         except pymysql.MySQLError as e:
@@ -112,6 +120,7 @@ def init_db():
             charset="utf8mb4",
             cursorclass=pymysql.cursors.DictCursor,
             autocommit=True,
+            **SSL_KWARGS,
         )
         try:
             with conn.cursor() as cur:
