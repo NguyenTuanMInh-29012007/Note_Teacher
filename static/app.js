@@ -1284,6 +1284,10 @@ function navigateFromAi(target) {
     state.activeTab = tab;
   }
   renderCurrentTab();
+  if (window.innerWidth <= 768) {
+    $("#aiChatBox").classList.add("hidden");
+    $("#aiFab").classList.remove("hidden");
+  }
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
