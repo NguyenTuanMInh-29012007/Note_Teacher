@@ -1,21 +1,30 @@
 import calendar
 import json
 import os
-import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import List, Optional
 
+import pymysql
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 BASE = Path(__file__).parent
-DB_PATH = BASE / "tutor.db"
+load_dotenv(BASE / ".env")
+
+MYSQL_HOST = os.environ.get("MYSQL_HOST", "127.0.0.1")
+MYSQL_PORT = int(os.environ.get("MYSQL_PORT", "3306"))
+MYSQL_USER = os.environ.get("MYSQL_USER", "root")
+MYSQL_PASSWORD = os.environ.get("MYSQL_PASSWORD", "")
+MYSQL_DATABASE = os.environ.get("MYSQL_DATABASE", "note_teacher")
+
 app = FastAPI(title="Note Teacher - Sổ gia sư")
 app.add_middleware(
     CORSMiddleware,
@@ -27,48 +36,77 @@ app.add_middleware(
 DAY_NAMES = ["CN", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"]
 
 
+class _DBSession:
+    def __init__(self, conn):
+        self.conn = conn
+        self.cur = conn.cursor()
+
+    def execute(self, sql: str, params=None):
+        self.cur.execute(sql, params or ())
+        return self.cur
+
+
+@contextmanager
 def db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    try:
+        conn = pymysql.connect(
+            host=MYSQL_HOST,
+            port=MYSQL_PORT,
+            user=MYSQL_USER,
+            password=MYSQL_PASSWORD,
+            database=MYSQL_DATABASE,
+            charset="utf8mb4",
+            cursorclass=pymysql.cursors.DictCursor,
+            autocommit=False,
+        )
+    except pymysql.MySQLError as e:
+        raise HTTPException(
+            500,
+            f"Lỗi kết nối MySQL ({e.args[0]}): kiểm tra MYSQL_HOST/USER/PASSWORD/DATABASE trong file .env",
+        )
+    sess = _DBSession(conn)
+    try:
+        yield sess
+        conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        sess.cur.close()
+        conn.close()
 
 
 def init_db():
-    with db() as c:
-        c.executescript((BASE / "schema.sql").read_text(encoding="utf-8"))
-        # Safe migrations for older tutor.db files
-        cols = {r["name"] for r in c.execute("PRAGMA table_info(classes)").fetchall()}
-        if "student_id" not in cols:
-            c.execute("ALTER TABLE classes ADD COLUMN student_id INTEGER REFERENCES students(id) ON DELETE SET NULL")
-        if "color" not in cols:
-            c.execute("ALTER TABLE classes ADD COLUMN color TEXT DEFAULT '#0D9488'")
-        if "address" not in cols:
-            c.execute("ALTER TABLE classes ADD COLUMN address TEXT DEFAULT ''")
-
-        # Check if sessions table still has old CHECK constraint without 'scheduled'
-        row = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone()
-        if row and "'scheduled'" not in (row["sql"] or ""):
-            c.executescript(
-                """
-                PRAGMA foreign_keys = OFF;
-                CREATE TABLE sessions_new(
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-                  date TEXT NOT NULL,
-                  start_time TEXT NOT NULL,
-                  end_time TEXT NOT NULL,
-                  status TEXT NOT NULL DEFAULT 'done' CHECK(status IN ('scheduled','done','makeup','absent')),
-                  note TEXT DEFAULT ''
-                );
-                INSERT INTO sessions_new SELECT id, class_id, date, start_time, end_time, status, note FROM sessions;
-                DROP TABLE sessions;
-                ALTER TABLE sessions_new RENAME TO sessions;
-                CREATE INDEX IF NOT EXISTS idx_sessions_class_date ON sessions(class_id, date);
-                CREATE INDEX IF NOT EXISTS idx_sessions_date ON sessions(date);
-                PRAGMA foreign_keys = ON;
-                """
-            )
+    try:
+        conn = pymysql.connect(
+            host=MYSQL_HOST,
+            port=MYSQL_PORT,
+            user=MYSQL_USER,
+            password=MYSQL_PASSWORD,
+            charset="utf8mb4",
+            cursorclass=pymysql.cursors.DictCursor,
+            autocommit=True,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"CREATE DATABASE IF NOT EXISTS `{MYSQL_DATABASE}` "
+                    "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                )
+                cur.execute(f"USE `{MYSQL_DATABASE}`")
+                sql_text = (BASE / "schema.sql").read_text(encoding="utf-8")
+                for stmt in sql_text.split(";"):
+                    s = stmt.strip()
+                    if not s or s.upper().startswith("CREATE DATABASE") or s.upper().startswith("USE "):
+                        continue
+                    cur.execute(s)
+        finally:
+            conn.close()
+    except Exception as e:
+        print(f"[Note Teacher] Cảnh báo: chưa khởi tạo được MySQL ({e}). Hãy kiểm tra file .env!")
 
 
 init_db()
@@ -100,7 +138,7 @@ class ClassIn(BaseModel):
     address: str = ""
     note: str = ""
     schedules: List[ScheduleSlot] = []
-    generate_month: str = ""  # YYYY-MM, optional
+    generate_month: str = ""
 
 
 class SessionIn(BaseModel):
@@ -127,11 +165,10 @@ class PaymentToggle(BaseModel):
 
 
 def _py_weekday_to_vn(py_wd: int) -> int:
-    # Python weekday(): Mon=0..Sun=6 -> our day_of_week: Sun=0, Mon=1..Sat=6
     return (py_wd + 1) % 7
 
 
-def _generate_sessions_for_month(conn, class_id: int, slots: List[ScheduleSlot], target_month: str) -> int:
+def _generate_sessions_for_month(c: _DBSession, class_id: int, slots: List[ScheduleSlot], target_month: str) -> int:
     if not slots:
         return 0
     if not target_month:
@@ -155,13 +192,13 @@ def _generate_sessions_for_month(conn, class_id: int, slots: List[ScheduleSlot],
         dow = _py_weekday_to_vn(d.weekday())
         for slot in slot_map.get(dow, []):
             d_str = d.isoformat()
-            exists = conn.execute(
-                "SELECT 1 FROM sessions WHERE class_id=? AND date=? AND start_time=?",
+            exists = c.execute(
+                "SELECT 1 FROM sessions WHERE class_id=%s AND date=%s AND start_time=%s",
                 (class_id, d_str, slot.start_time),
             ).fetchone()
             if not exists:
-                conn.execute(
-                    "INSERT INTO sessions(class_id, date, start_time, end_time, status, note) VALUES(?,?,?,?,?,?)",
+                c.execute(
+                    "INSERT INTO sessions(class_id, date, start_time, end_time, status, note) VALUES(%s,%s,%s,%s,%s,%s)",
                     (class_id, d_str, slot.start_time, slot.end_time, "scheduled", "Lịch học cố định"),
                 )
                 created += 1
@@ -179,15 +216,15 @@ SELECT c.*,
   COALESCE(st.name, '') AS linked_student_name,
   COALESCE(st.parent_name, '') AS parent_name,
   COALESCE(st.parent_phone, '') AS parent_phone,
-  COALESCE(SUM(CASE WHEN s.status IN ('done','makeup') THEN 1 END), 0) AS taught,
-  COALESCE(SUM(CASE WHEN s.status = 'absent' THEN 1 END), 0) AS absent,
-  COALESCE(SUM(CASE WHEN s.status = 'scheduled' THEN 1 END), 0) AS scheduled_count,
+  COALESCE(SUM(CASE WHEN s.status IN ('done','makeup') THEN 1 ELSE 0 END), 0) AS taught,
+  COALESCE(SUM(CASE WHEN s.status = 'absent' THEN 1 ELSE 0 END), 0) AS absent,
+  COALESCE(SUM(CASE WHEN s.status = 'scheduled' THEN 1 ELSE 0 END), 0) AS scheduled_count,
   COALESCE(SUM(CASE WHEN s.status IN ('done','makeup') THEN
-    (strftime('%s', s.date || ' ' || s.end_time) - strftime('%s', s.date || ' ' || s.start_time)) / 3600.0
-  END), 0) AS hours
+    TIMESTAMPDIFF(SECOND, CONCAT(s.date, ' ', s.start_time, ':00'), CONCAT(s.date, ' ', s.end_time, ':00')) / 3600.0
+  ELSE 0 END), 0) AS hours
 FROM classes c
 LEFT JOIN students st ON st.id = c.student_id
-LEFT JOIN sessions s ON s.class_id = c.id AND s.date LIKE ?
+LEFT JOIN sessions s ON s.class_id = c.id AND s.date LIKE %s
 GROUP BY c.id
 ORDER BY c.name
 """
@@ -206,7 +243,13 @@ def list_students():
             ORDER BY st.name
             """
         ).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        if d.get("created_at"):
+            d["created_at"] = str(d["created_at"])
+        out.append(d)
+    return out
 
 
 @app.post("/api/students", status_code=201)
@@ -215,11 +258,11 @@ def create_student(body: StudentIn):
         cur = c.execute(
             """
             INSERT INTO students(name, grade, phone, parent_name, parent_phone, address, note)
-            VALUES(?,?,?,?,?,?,?)
+            VALUES(%s,%s,%s,%s,%s,%s,%s)
             """,
             (body.name, body.grade, body.phone, body.parent_name, body.parent_phone, body.address, body.note),
         )
-    return {"id": cur.lastrowid}
+        return {"id": cur.lastrowid}
 
 
 @app.put("/api/students/{student_id}")
@@ -228,22 +271,21 @@ def update_student(student_id: int, body: StudentIn):
         cur = c.execute(
             """
             UPDATE students
-            SET name=?, grade=?, phone=?, parent_name=?, parent_phone=?, address=?, note=?
-            WHERE id=?
+            SET name=%s, grade=%s, phone=%s, parent_name=%s, parent_phone=%s, address=%s, note=%s
+            WHERE id=%s
             """,
             (body.name, body.grade, body.phone, body.parent_name, body.parent_phone, body.address, body.note, student_id),
         )
         if cur.rowcount == 0:
             raise HTTPException(404, "Học sinh không tồn tại")
-        # Keep class display student synced if linked
-        c.execute("UPDATE classes SET student=? WHERE student_id=?", (body.name, student_id))
+        c.execute("UPDATE classes SET student=%s WHERE student_id=%s", (body.name, student_id))
     return {"ok": True}
 
 
 @app.delete("/api/students/{student_id}", status_code=204)
 def delete_student(student_id: int):
     with db() as c:
-        c.execute("DELETE FROM students WHERE id = ?", (student_id,))
+        c.execute("DELETE FROM students WHERE id = %s", (student_id,))
 
 
 # ---------- Summary & Classes CRUD ----------
@@ -257,7 +299,7 @@ def summary(month: str = ""):
         ).fetchall()
         pay_rows = {}
         if month:
-            for p in c.execute("SELECT class_id, is_paid, paid_at FROM payments WHERE month=?", (month,)).fetchall():
+            for p in c.execute("SELECT class_id, is_paid, paid_at FROM payments WHERE month=%s", (month,)).fetchall():
                 pay_rows[p["class_id"]] = {"is_paid": bool(p["is_paid"]), "paid_at": p["paid_at"]}
 
     sched_by_class = {}
@@ -269,8 +311,11 @@ def summary(month: str = ""):
         d = dict(r)
         if d["linked_student_name"] and not d["student"]:
             d["student"] = d["linked_student_name"]
-        d["hours"] = round(d["hours"], 2)
-        d["income"] = d["taught"] * d["fee"]
+        d["taught"] = int(d["taught"] or 0)
+        d["absent"] = int(d["absent"] or 0)
+        d["scheduled_count"] = int(d["scheduled_count"] or 0)
+        d["hours"] = round(float(d["hours"] or 0), 2)
+        d["income"] = d["taught"] * int(d["fee"] or 0)
         d["schedules"] = sched_by_class.get(d["id"], [])
         pay = pay_rows.get(d["id"], {"is_paid": False, "paid_at": ""})
         d["is_paid"] = pay["is_paid"]
@@ -285,19 +330,19 @@ def create_class(body: ClassIn):
     with db() as c:
         student_name = body.student
         if body.student_id:
-            st = c.execute("SELECT name FROM students WHERE id=?", (body.student_id,)).fetchone()
+            st = c.execute("SELECT name FROM students WHERE id=%s", (body.student_id,)).fetchone()
             if st and not student_name:
                 student_name = st["name"]
 
         cur = c.execute(
-            "INSERT INTO classes(name, student_id, student, subject, fee, color, address, note) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO classes(name, student_id, student, subject, fee, color, address, note) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
             (body.name, body.student_id, student_name, body.subject, body.fee, body.color, body.address, body.note),
         )
         class_id = cur.lastrowid
 
         for s in body.schedules:
             c.execute(
-                "INSERT INTO schedules(class_id, day_of_week, start_time, end_time) VALUES(?,?,?,?)",
+                "INSERT INTO schedules(class_id, day_of_week, start_time, end_time) VALUES(%s,%s,%s,%s)",
                 (class_id, s.day_of_week, s.start_time, s.end_time),
             )
 
@@ -309,7 +354,7 @@ def create_class(body: ClassIn):
                 f"{DAY_NAMES[s.day_of_week]} ({s.start_time}–{s.end_time})" for s in body.schedules
             )
             c.execute(
-                "INSERT INTO notifications(class_id, title, message, type) VALUES(?,?,?,?)",
+                "INSERT INTO notifications(class_id, title, message, type) VALUES(%s,%s,%s,%s)",
                 (
                     class_id,
                     f"Đã thêm lịch dạy: {body.name}",
@@ -324,37 +369,36 @@ def create_class(body: ClassIn):
 def update_class(class_id: int, body: ClassIn):
     _validate_slots(body.schedules)
     with db() as c:
-        exists = c.execute("SELECT id FROM classes WHERE id=?", (class_id,)).fetchone()
+        exists = c.execute("SELECT id FROM classes WHERE id=%s", (class_id,)).fetchone()
         if not exists:
             raise HTTPException(404, "Lớp không tồn tại")
 
         student_name = body.student
         if body.student_id:
-            st = c.execute("SELECT name FROM students WHERE id=?", (body.student_id,)).fetchone()
+            st = c.execute("SELECT name FROM students WHERE id=%s", (body.student_id,)).fetchone()
             if st and not student_name:
                 student_name = st["name"]
 
         c.execute(
             """
             UPDATE classes
-            SET name=?, student_id=?, student=?, subject=?, fee=?, color=?, address=?, note=?
-            WHERE id=?
+            SET name=%s, student_id=%s, student=%s, subject=%s, fee=%s, color=%s, address=%s, note=%s
+            WHERE id=%s
             """,
             (body.name, body.student_id, student_name, body.subject, body.fee, body.color, body.address, body.note, class_id),
         )
-        c.execute("DELETE FROM schedules WHERE class_id=?", (class_id,))
+        c.execute("DELETE FROM schedules WHERE class_id=%s", (class_id,))
         for s in body.schedules:
             c.execute(
-                "INSERT INTO schedules(class_id, day_of_week, start_time, end_time) VALUES(?,?,?,?)",
+                "INSERT INTO schedules(class_id, day_of_week, start_time, end_time) VALUES(%s,%s,%s,%s)",
                 (class_id, s.day_of_week, s.start_time, s.end_time),
             )
 
         created_sessions = 0
         if body.schedules and body.generate_month:
-            # Remove future un-taught scheduled sessions before regenerating
             today_str = date.today().isoformat()
             c.execute(
-                "DELETE FROM sessions WHERE class_id=? AND status='scheduled' AND date>=? AND date LIKE ?",
+                "DELETE FROM sessions WHERE class_id=%s AND status='scheduled' AND date>=%s AND date LIKE %s",
                 (class_id, today_str, body.generate_month + "%"),
             )
             created_sessions = _generate_sessions_for_month(c, class_id, body.schedules, body.generate_month)
@@ -362,7 +406,7 @@ def update_class(class_id: int, body: ClassIn):
                 f"{DAY_NAMES[s.day_of_week]} ({s.start_time}–{s.end_time})" for s in body.schedules
             )
             c.execute(
-                "INSERT INTO notifications(class_id, title, message, type) VALUES(?,?,?,?)",
+                "INSERT INTO notifications(class_id, title, message, type) VALUES(%s,%s,%s,%s)",
                 (
                     class_id,
                     f"Cập nhật lịch dạy: {body.name}",
@@ -376,24 +420,24 @@ def update_class(class_id: int, body: ClassIn):
 @app.delete("/api/classes/{class_id}", status_code=204)
 def delete_class(class_id: int):
     with db() as c:
-        c.execute("DELETE FROM classes WHERE id = ?", (class_id,))
+        c.execute("DELETE FROM classes WHERE id = %s", (class_id,))
 
 
 @app.post("/api/classes/{class_id}/generate-sessions")
 def generate_class_sessions(class_id: int, month: str = ""):
     target_month = month or date.today().strftime("%Y-%m")
     with db() as c:
-        cls = c.execute("SELECT name FROM classes WHERE id=?", (class_id,)).fetchone()
+        cls = c.execute("SELECT name FROM classes WHERE id=%s", (class_id,)).fetchone()
         if not cls:
             raise HTTPException(404, "Lớp không tồn tại")
-        rows = c.execute("SELECT day_of_week, start_time, end_time FROM schedules WHERE class_id=?", (class_id,)).fetchall()
+        rows = c.execute("SELECT day_of_week, start_time, end_time FROM schedules WHERE class_id=%s", (class_id,)).fetchall()
         slots = [ScheduleSlot(**dict(r)) for r in rows]
         if not slots:
             raise HTTPException(400, "Lớp chưa có lịch dạy cố định")
         created = _generate_sessions_for_month(c, class_id, slots, target_month)
         if created > 0:
             c.execute(
-                "INSERT INTO notifications(class_id, title, message, type) VALUES(?,?,?,?)",
+                "INSERT INTO notifications(class_id, title, message, type) VALUES(%s,%s,%s,%s)",
                 (
                     class_id,
                     f"Đã tạo lịch tháng {target_month}: {cls['name']}",
@@ -414,7 +458,7 @@ def list_sessions(class_id: Optional[int] = None, month: str = ""):
                 SELECT s.*, c.name AS class_name, c.color AS class_color, c.student, c.subject
                 FROM sessions s
                 JOIN classes c ON c.id = s.class_id
-                WHERE s.class_id = ? AND s.date LIKE ?
+                WHERE s.class_id = %s AND s.date LIKE %s
                 ORDER BY s.date DESC, s.start_time DESC
                 """,
                 (class_id, month + "%"),
@@ -425,7 +469,7 @@ def list_sessions(class_id: Optional[int] = None, month: str = ""):
                 SELECT s.*, c.name AS class_name, c.color AS class_color, c.student, c.subject
                 FROM sessions s
                 JOIN classes c ON c.id = s.class_id
-                WHERE s.date LIKE ?
+                WHERE s.date LIKE %s
                 ORDER BY s.date ASC, s.start_time ASC
                 """,
                 (month + "%",),
@@ -440,14 +484,15 @@ def create_session(body: SessionIn):
     try:
         with db() as c:
             cur = c.execute(
-                "INSERT INTO sessions(class_id, date, start_time, end_time, status, note) VALUES(?,?,?,?,?,?)",
+                "INSERT INTO sessions(class_id, date, start_time, end_time, status, note) VALUES(%s,%s,%s,%s,%s,%s)",
                 (body.class_id, body.date, body.start_time, body.end_time, body.status, body.note),
             )
+            sid = cur.lastrowid
             if body.status == "scheduled":
-                cls = c.execute("SELECT name FROM classes WHERE id=?", (body.class_id,)).fetchone()
+                cls = c.execute("SELECT name FROM classes WHERE id=%s", (body.class_id,)).fetchone()
                 if cls:
                     c.execute(
-                        "INSERT INTO notifications(class_id, title, message, type) VALUES(?,?,?,?)",
+                        "INSERT INTO notifications(class_id, title, message, type) VALUES(%s,%s,%s,%s)",
                         (
                             body.class_id,
                             f"Lịch dạy mới: {cls['name']}",
@@ -455,15 +500,15 @@ def create_session(body: SessionIn):
                             "schedule",
                         ),
                     )
-    except sqlite3.IntegrityError:
+    except pymysql.IntegrityError:
         raise HTTPException(404, "Lớp không tồn tại")
-    return {"id": cur.lastrowid}
+    return {"id": sid}
 
 
 @app.put("/api/sessions/{session_id}")
 def update_session(session_id: int, body: SessionUpdate):
     with db() as c:
-        row = c.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
+        row = c.execute("SELECT * FROM sessions WHERE id=%s", (session_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Buổi học không tồn tại")
         new_date = body.date if body.date is not None else row["date"]
@@ -474,7 +519,7 @@ def update_session(session_id: int, body: SessionUpdate):
         if new_end <= new_start:
             raise HTTPException(422, "Giờ kết thúc phải sau giờ bắt đầu")
         c.execute(
-            "UPDATE sessions SET date=?, start_time=?, end_time=?, status=?, note=? WHERE id=?",
+            "UPDATE sessions SET date=%s, start_time=%s, end_time=%s, status=%s, note=%s WHERE id=%s",
             (new_date, new_start, new_end, new_status, new_note, session_id),
         )
     return {"ok": True}
@@ -483,7 +528,7 @@ def update_session(session_id: int, body: SessionUpdate):
 @app.delete("/api/sessions/{session_id}", status_code=204)
 def delete_session(session_id: int):
     with db() as c:
-        c.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        c.execute("DELETE FROM sessions WHERE id = %s", (session_id,))
 
 
 # ---------- Payments ----------
@@ -493,8 +538,8 @@ def toggle_payment(body: PaymentToggle):
         paid_at = datetime.now().strftime("%Y-%m-%d %H:%M") if body.is_paid else ""
         c.execute(
             """
-            INSERT INTO payments(class_id, month, is_paid, paid_at) VALUES(?,?,?,?)
-            ON CONFLICT(class_id, month) DO UPDATE SET is_paid=excluded.is_paid, paid_at=excluded.paid_at
+            INSERT INTO payments(class_id, month, is_paid, paid_at) VALUES(%s,%s,%s,%s)
+            ON DUPLICATE KEY UPDATE is_paid=VALUES(is_paid), paid_at=VALUES(paid_at)
             """,
             (body.class_id, body.month, 1 if body.is_paid else 0, paid_at),
         )
@@ -512,7 +557,7 @@ def list_notifications():
             SELECT s.id, s.class_id, s.date, s.start_time, s.end_time, c.name AS class_name, c.student
             FROM sessions s
             JOIN classes c ON c.id = s.class_id
-            WHERE s.status = 'scheduled' AND s.date IN (?, ?)
+            WHERE s.status = 'scheduled' AND s.date IN (%s, %s)
             ORDER BY s.date ASC, s.start_time ASC
             """,
             (today_str, tomorrow_str),
@@ -539,9 +584,16 @@ def list_notifications():
             }
         )
 
+    out_stored = []
+    for r in stored:
+        d = dict(r)
+        if d.get("created_at"):
+            d["created_at"] = str(d["created_at"])
+        out_stored.append(d)
+
     return {
         "reminders": reminders,
-        "notifications": [dict(r) for r in stored],
+        "notifications": out_stored,
     }
 
 
@@ -555,28 +607,19 @@ def mark_all_notifications_read():
 @app.post("/api/notifications/{notif_id}/read")
 def mark_notification_read(notif_id: int):
     with db() as c:
-        c.execute("UPDATE notifications SET is_read = 1 WHERE id = ?", (notif_id,))
+        c.execute("UPDATE notifications SET is_read = 1 WHERE id = %s", (notif_id,))
     return {"ok": True}
 
 
 @app.delete("/api/notifications/{notif_id}", status_code=204)
 def delete_notification(notif_id: int):
     with db() as c:
-        c.execute("DELETE FROM notifications WHERE id = ?", (notif_id,))
+        c.execute("DELETE FROM notifications WHERE id = %s", (notif_id,))
 
 
 # ---------- AI Chatbot ----------
 def _get_gemini_key() -> str:
-    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if env_key:
-        return env_key
-    env_file = BASE / ".env"
-    if env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line.startswith("GEMINI_API_KEY="):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return ""
+    return os.environ.get("GEMINI_API_KEY", "").strip()
 
 
 class ChatTurn(BaseModel):
@@ -605,7 +648,7 @@ def _build_tutor_context(target_month: str) -> str:
             """
             SELECT s.*, c.name AS class_name, c.student
             FROM sessions s JOIN classes c ON c.id = s.class_id
-            WHERE s.date IN (?, ?)
+            WHERE s.date IN (%s, %s)
             ORDER BY s.date ASC, s.start_time ASC
             """,
             (today_str, tomorrow_str),
@@ -614,7 +657,7 @@ def _build_tutor_context(target_month: str) -> str:
             """
             SELECT s.date, s.start_time, s.end_time, s.status, s.note, c.id AS class_id, c.name AS class_name
             FROM sessions s JOIN classes c ON c.id = s.class_id
-            WHERE s.date LIKE ?
+            WHERE s.date LIKE %s
             ORDER BY s.date ASC, s.start_time ASC
             LIMIT 60
             """,
@@ -753,7 +796,6 @@ def _geocode_vn(query: str) -> dict:
     if not q:
         raise HTTPException(400, "Vui lòng nhập địa chỉ")
 
-    # Support direct "lat, lng" input
     if "," in q:
         segs = [s.strip() for s in q.split(",")]
         if len(segs) == 2:
@@ -764,7 +806,6 @@ def _geocode_vn(query: str) -> dict:
 
     parts = [p.strip() for p in q.split(",") if p.strip()]
     queries = [q]
-    # Also try stripping Vietnamese prefixes like "Phường ", "Xã ", "Thành phố ", "Tỉnh "
     stripped = ", ".join(
         p.replace("Thành phố ", "").replace("Tỉnh ", "").replace("Phường ", "").replace("Xã ", "").replace("Thị trấn ", "").strip()
         for p in parts

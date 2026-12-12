@@ -1,63 +1,78 @@
-CREATE TABLE IF NOT EXISTS students(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  grade TEXT DEFAULT '',
-  phone TEXT DEFAULT '',
-  parent_name TEXT DEFAULT '',
-  parent_phone TEXT DEFAULT '',
-  address TEXT DEFAULT '',
-  note TEXT DEFAULT '',
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
+CREATE DATABASE IF NOT EXISTS note_teacher
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS classes(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  student_id INTEGER REFERENCES students(id) ON DELETE SET NULL,
-  student TEXT DEFAULT '',
-  subject TEXT DEFAULT '',
-  fee INTEGER DEFAULT 0,            -- học phí mỗi buổi (đồng)
-  color TEXT DEFAULT '#0D9488',
-  address TEXT DEFAULT '',
-  note TEXT DEFAULT ''
-);
+USE note_teacher;
 
-CREATE TABLE IF NOT EXISTS schedules(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-  day_of_week INTEGER NOT NULL CHECK(day_of_week BETWEEN 0 AND 6), -- 0=CN, 1=Thứ 2..6=Thứ 7
-  start_time TEXT NOT NULL,         -- HH:MM
-  end_time TEXT NOT NULL
-);
+CREATE TABLE IF NOT EXISTS students (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  grade VARCHAR(50) DEFAULT '',
+  phone VARCHAR(30) DEFAULT '',
+  parent_name VARCHAR(100) DEFAULT '',
+  parent_phone VARCHAR(30) DEFAULT '',
+  address VARCHAR(255) DEFAULT '',
+  note TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS sessions(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-  date TEXT NOT NULL,               -- YYYY-MM-DD
-  start_time TEXT NOT NULL,         -- HH:MM
-  end_time TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'done' CHECK(status IN ('scheduled','done','makeup','absent')),
-  note TEXT DEFAULT ''
-);
+CREATE TABLE IF NOT EXISTS classes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  student_id INT NULL,
+  student VARCHAR(100) DEFAULT '',
+  subject VARCHAR(100) DEFAULT '',
+  fee INT DEFAULT 0,
+  color VARCHAR(20) DEFAULT '#0D9488',
+  address VARCHAR(255) DEFAULT '',
+  note TEXT,
+  CONSTRAINT fk_classes_student
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS notifications(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  class_id INTEGER REFERENCES classes(id) ON DELETE CASCADE,
-  title TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS schedules (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  class_id INT NOT NULL,
+  day_of_week TINYINT NOT NULL,
+  start_time VARCHAR(5) NOT NULL,
+  end_time VARCHAR(5) NOT NULL,
+  INDEX idx_schedules_class (class_id),
+  CONSTRAINT fk_schedules_class
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  class_id INT NOT NULL,
+  date VARCHAR(10) NOT NULL,
+  start_time VARCHAR(5) NOT NULL,
+  end_time VARCHAR(5) NOT NULL,
+  status ENUM('scheduled', 'done', 'makeup', 'absent') NOT NULL DEFAULT 'done',
+  note TEXT,
+  INDEX idx_sessions_class_date (class_id, date),
+  INDEX idx_sessions_date (date),
+  CONSTRAINT fk_sessions_class
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  class_id INT NULL,
+  title VARCHAR(255) NOT NULL,
   message TEXT NOT NULL,
-  type TEXT DEFAULT 'info',         -- info, reminder, schedule
-  is_read INTEGER DEFAULT 0,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
+  type VARCHAR(30) DEFAULT 'info',
+  is_read TINYINT(1) DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_notifications_class
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS payments(
-  class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-  month TEXT NOT NULL,              -- YYYY-MM
-  is_paid INTEGER DEFAULT 0,
-  paid_at TEXT DEFAULT '',
-  PRIMARY KEY (class_id, month)
-);
-
-CREATE INDEX IF NOT EXISTS idx_sessions_class_date ON sessions(class_id, date);
-CREATE INDEX IF NOT EXISTS idx_sessions_date ON sessions(date);
-CREATE INDEX IF NOT EXISTS idx_schedules_class ON schedules(class_id);
+CREATE TABLE IF NOT EXISTS payments (
+  class_id INT NOT NULL,
+  month VARCHAR(7) NOT NULL,
+  is_paid TINYINT(1) DEFAULT 0,
+  paid_at VARCHAR(30) DEFAULT '',
+  PRIMARY KEY (class_id, month),
+  CONSTRAINT fk_payments_class
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
