@@ -66,6 +66,7 @@ def db():
     last_err = None
     for h in ([host] if MYSQL_SSL else dict.fromkeys([host, "127.0.0.1", "localhost"])):
         try:
+            ssl_opts = SSL_KWARGS if (MYSQL_SSL and h not in ("127.0.0.1", "localhost")) else {}
             conn = pymysql.connect(
                 host=h,
                 port=port,
@@ -76,7 +77,7 @@ def db():
                 cursorclass=pymysql.cursors.DictCursor,
                 autocommit=False,
                 connect_timeout=5,
-                **SSL_KWARGS,
+                **ssl_opts,
             )
             break
         except pymysql.MySQLError as e:
@@ -112,6 +113,7 @@ def db():
 
 def init_db():
     try:
+        init_ssl = SSL_KWARGS if (MYSQL_SSL and MYSQL_HOST not in ("127.0.0.1", "localhost")) else {}
         conn = pymysql.connect(
             host=MYSQL_HOST,
             port=MYSQL_PORT,
@@ -120,7 +122,7 @@ def init_db():
             charset="utf8mb4",
             cursorclass=pymysql.cursors.DictCursor,
             autocommit=True,
-            **SSL_KWARGS,
+            **init_ssl,
         )
         try:
             with conn.cursor() as cur:
@@ -244,10 +246,11 @@ def _validate_slots(slots: List[ScheduleSlot]):
 
 
 SUMMARY_SQL = """
-SELECT c.*,
-  COALESCE(st.name, '') AS linked_student_name,
-  COALESCE(st.parent_name, '') AS parent_name,
-  COALESCE(st.parent_phone, '') AS parent_phone,
+SELECT
+  c.id, c.name, c.student_id, c.student, c.subject, c.fee, c.color, c.address, c.note,
+  COALESCE(MAX(st.name), '') AS linked_student_name,
+  COALESCE(MAX(st.parent_name), '') AS parent_name,
+  COALESCE(MAX(st.parent_phone), '') AS parent_phone,
   COALESCE(SUM(CASE WHEN s.status IN ('done','makeup') THEN 1 ELSE 0 END), 0) AS taught,
   COALESCE(SUM(CASE WHEN s.status = 'absent' THEN 1 ELSE 0 END), 0) AS absent,
   COALESCE(SUM(CASE WHEN s.status = 'scheduled' THEN 1 ELSE 0 END), 0) AS scheduled_count,
@@ -257,7 +260,7 @@ SELECT c.*,
 FROM classes c
 LEFT JOIN students st ON st.id = c.student_id
 LEFT JOIN sessions s ON s.class_id = c.id AND s.date LIKE %s
-GROUP BY c.id
+GROUP BY c.id, c.name, c.student_id, c.student, c.subject, c.fee, c.color, c.address, c.note
 ORDER BY c.name
 """
 
@@ -275,10 +278,11 @@ def list_students():
     with db() as c:
         rows = c.execute(
             """
-            SELECT st.*, COUNT(c.id) AS class_count
+            SELECT st.id, st.name, st.grade, st.phone, st.parent_name, st.parent_phone, st.address, st.note, st.created_at,
+                   COUNT(c.id) AS class_count
             FROM students st
             LEFT JOIN classes c ON c.student_id = st.id
-            GROUP BY st.id
+            GROUP BY st.id, st.name, st.grade, st.phone, st.parent_name, st.parent_phone, st.address, st.note, st.created_at
             ORDER BY st.name
             """
         ).fetchall()
