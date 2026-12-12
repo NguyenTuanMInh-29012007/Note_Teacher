@@ -1,0 +1,1396 @@
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+
+const STATUS = {
+  scheduled: "Sắp dạy",
+  done: "Đã dạy",
+  makeup: "Dạy bù",
+  absent: "Học sinh nghỉ",
+};
+const DAYS = ["CN", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
+
+let state = {
+  classes: [],
+  students: [],
+  monthSessions: [],
+  notifications: { reminders: [], notifications: [] },
+  activeTab: "classes",
+  selectedClassId: null,
+  scheduleMode: "week",
+  sessionFilter: "all",
+  classSearch: "",
+  studentSearch: "",
+  editingClassId: null,
+  editingStudentId: null,
+  editingSessionId: null,
+  reportClassId: null,
+  reportNote: "Học sinh tiếp thu bài tốt, cần duy trì làm bài tập về nhà đầy đủ.",
+};
+
+const esc = t =>
+  String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = n => new Intl.NumberFormat("vi-VN").format(Number(n) || 0) + "đ";
+const dmy = d => (d ? d.split("-").reverse().join("/") : "");
+const monthVal = () => $("#month").value;
+const todayIso = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+function toast(msg, type = "info") {
+  const container = $("#toastContainer");
+  try {
+    if (container.matches(":popover-open")) container.hidePopover();
+    container.showPopover();
+  } catch {}
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+    if (!container.children.length) {
+      try { container.hidePopover(); } catch {}
+    }
+  }, 4200);
+}
+
+const API_BASE = location.port === "5500" || location.protocol === "file:" ? "http://127.0.0.1:8000" : "";
+
+async function api(url, opt = {}) {
+  const fullUrl = url.startsWith("/api") ? API_BASE + url : url;
+  const r = await fetch(fullUrl, { headers: { "Content-Type": "application/json" }, ...opt });
+  if (!r.ok) {
+    const e = await r.json().catch(() => null);
+    let msg = "Có lỗi xảy ra, vui lòng kiểm tra lại dữ liệu.";
+    if (e && typeof e.detail === "string") {
+      msg = e.detail;
+    } else if (e && Array.isArray(e.detail) && e.detail.length) {
+      msg = e.detail.map(x => x.msg || "Dữ liệu không hợp lệ").join(", ");
+    } else if (r.status === 404 || r.status === 405) {
+      msg = `Không kết nối được API (${r.status}). Hãy mở đúng địa chỉ http://127.0.0.1:8000 (không dùng Live Server cổng 5500).`;
+    }
+    toast(msg, "error");
+    throw new Error(msg);
+  }
+  return r.status === 204 ? null : r.json();
+}
+
+async function loadAll() {
+  const m = monthVal();
+  const [classes, students, monthSessions, notifs] = await Promise.all([
+    api(`/api/summary?month=${m}`),
+    api("/api/students"),
+    api(`/api/sessions?month=${m}`),
+    api("/api/notifications"),
+  ]);
+  state.classes = classes;
+  state.students = students;
+  state.monthSessions = monthSessions;
+  state.notifications = notifs;
+
+  if (!state.classes.some(c => c.id === state.selectedClassId)) {
+    state.selectedClassId = state.classes[0]?.id ?? null;
+  }
+  if (!state.classes.some(c => c.id === state.reportClassId)) {
+    state.reportClassId = state.classes[0]?.id ?? null;
+  }
+
+  renderNotifications();
+  if (state.activeTab === "classes" && $("#kpiGrid")) {
+    patchClassesTab();
+  } else {
+    const scrollY = window.scrollY;
+    renderCurrentTab();
+    window.scrollTo(0, scrollY);
+  }
+}
+
+/* ---------- Notifications ---------- */
+function renderNotifications() {
+  const { reminders, notifications } = state.notifications;
+  const unreadStored = notifications.filter(n => !n.is_read).length;
+  const totalUnread = reminders.length + unreadStored;
+
+  const badge = $("#notifBadge");
+  badge.textContent = totalUnread > 99 ? "99+" : totalUnread;
+  badge.classList.toggle("hidden", totalUnread === 0);
+
+  const items = [
+    ...reminders.map(r => `
+      <div class="notif-item reminder">
+        <span class="notif-dot"></span>
+        <div class="notif-content">
+          <strong>${esc(r.title)}</strong>
+          <p>${esc(r.message)}</p>
+        </div>
+      </div>`),
+    ...notifications.map(n => `
+      <div class="notif-item ${n.is_read ? "" : "unread"}" data-notif-id="${n.id}">
+        <span class="notif-dot"></span>
+        <div class="notif-content">
+          <strong>${esc(n.title)}</strong>
+          <p>${esc(n.message)}</p>
+        </div>
+      </div>`),
+  ];
+
+  $("#notifList").innerHTML = items.length
+    ? items.join("")
+    : `<div class="notif-empty">Chưa có thông báo hay lịch nhắc nào.</div>`;
+}
+
+function triggerBrowserReminders() {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const { reminders } = state.notifications;
+  if (reminders.length > 0) {
+    const first = reminders[0];
+    new Notification(first.title, { body: first.message });
+  }
+}
+
+/* ---------- Tab Router ---------- */
+function renderCurrentTab() {
+  $$(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === state.activeTab));
+  if (state.activeTab === "classes") renderClassesTab();
+  else if (state.activeTab === "schedule") renderScheduleTab();
+  else if (state.activeTab === "students") renderStudentsTab();
+  else if (state.activeTab === "report") renderReportTab();
+}
+
+/* ---------- TAB 1: Classes & Summary ---------- */
+function renderClassListItems() {
+  const filtered = state.classes.filter(c => {
+    const q = state.classSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [c.name, c.student, c.subject].some(v => (v || "").toLowerCase().includes(q));
+  });
+  return filtered.length
+    ? filtered
+        .map(
+          c => `
+      <li class="class-card-item ${c.id === state.selectedClassId ? "active" : ""}" data-class-id="${c.id}" style="border-left-color:${esc(c.color || "#0D9488")}">
+        <div class="class-card-top">
+          <strong>${esc(c.name)}</strong>
+          <span class="tag ${c.is_paid ? "paid" : "unpaid"}">${c.is_paid ? "Đã thu" : "Chưa thu"}</span>
+        </div>
+        <div class="class-card-meta">${esc([c.student, c.subject].filter(Boolean).join(" · ") || "Chưa cập nhật HS")}</div>
+        <div class="class-card-bottom">
+          <span>${c.taught} buổi (${c.hours}h)</span>
+          <span style="color:var(--primary-dark)">${money(c.income)}</span>
+        </div>
+      </li>`
+        )
+        .join("")
+    : `<li class="empty-state">Không tìm thấy lớp nào.</li>`;
+}
+
+function renderKpiHtml() {
+  const sum = k => state.classes.reduce((a, c) => a + (Number(c[k]) || 0), 0);
+  const totalIncome = sum("income");
+  const paidIncome = state.classes.filter(c => c.is_paid).reduce((a, c) => a + c.income, 0);
+  const totalScheduled = sum("scheduled_count");
+  return `
+      <div class="kpi-card">
+        <div class="kpi-label">Buổi đã dạy (tháng ${monthVal().slice(5)})</div>
+        <div class="kpi-value">${sum("taught")} buổi</div>
+        <div class="kpi-sub">${totalScheduled} buổi sắp tới · ${sum("absent")} buổi nghỉ</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Tổng giờ giảng dạy</div>
+        <div class="kpi-value">${+sum("hours").toFixed(1)} giờ</div>
+        <div class="kpi-sub">Tính trên các buổi đã dạy &amp; dạy bù</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Tổng học phí tháng</div>
+        <div class="kpi-value money">${money(totalIncome)}</div>
+        <div class="kpi-sub">Đã thu: ${money(paidIncome)} · Chưa thu: ${money(totalIncome - paidIncome)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Số lớp đang quản lý</div>
+        <div class="kpi-value">${state.classes.length} lớp</div>
+        <div class="kpi-sub">${state.students.length} hồ sơ học sinh</div>
+      </div>`;
+}
+
+function renderSummaryTableRows() {
+  return state.classes.length
+    ? state.classes
+        .map(
+          c => `
+      <tr>
+        <td><strong>${esc(c.name)}</strong></td>
+        <td>${esc(c.student || "—")}</td>
+        <td><strong>${c.taught}</strong></td>
+        <td>${c.absent}</td>
+        <td>${c.scheduled_count}</td>
+        <td>${money(c.fee)}</td>
+        <td><strong style="color:var(--primary-dark)">${money(c.income)}</strong></td>
+        <td>
+          <button type="button" class="btn btn-sm ${c.is_paid ? "btn-success-soft" : "btn-ghost"}" data-toggle-paid="${c.id}" data-paid="${c.is_paid ? 1 : 0}">
+            ${c.is_paid ? "Đã thu" : "Chưa thu"}
+          </button>
+        </td>
+        <td class="td-actions">
+          <button type="button" class="btn btn-sm btn-soft" data-quick-report="${c.id}">Báo cáo</button>
+        </td>
+      </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="9" class="empty-state">Chưa có dữ liệu lớp học.</td></tr>`;
+}
+
+function patchClassesTab() {
+  $("#kpiGrid").innerHTML = renderKpiHtml();
+  $("#classList").innerHTML = renderClassListItems();
+  $("#summaryTableBody").innerHTML = renderSummaryTableRows();
+
+  const selected = state.classes.find(c => c.id === state.selectedClassId);
+  if (!selected) {
+    $("#classDetailBox").innerHTML = `<div class="panel empty-state">Chưa có lớp học nào. Bấm <strong>“+ Thêm lớp”</strong> ở góc trên để bắt đầu!</div>`;
+    return;
+  }
+  const classSessions = state.monthSessions
+    .filter(s => s.class_id === selected.id)
+    .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
+
+  const detailStats = $("#classStatsRow");
+  const filterTabs = $("#sessionFilterTabs");
+  const cardsList = $("#sessionCardsList");
+  const detailTitle = $("#classDetailTitle");
+
+  if (detailStats && filterTabs && cardsList && detailTitle && Number(detailTitle.dataset.classId) === selected.id) {
+    detailStats.innerHTML = renderClassStatsHtml(selected);
+    filterTabs.innerHTML = renderSessionFilterTabsHtml(classSessions);
+    cardsList.innerHTML = renderSessionCardsHtml(classSessions);
+  } else {
+    $("#classDetailBox").innerHTML = renderSelectedClassDetail(selected, classSessions);
+    bindClassDetailEvents(selected);
+  }
+}
+
+function renderClassesTab() {
+  const selected = state.classes.find(c => c.id === state.selectedClassId);
+  const classSessions = selected
+    ? state.monthSessions
+        .filter(s => s.class_id === selected.id)
+        .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time))
+    : [];
+
+  $("#appMain").innerHTML = `
+    <section class="kpi-grid" id="kpiGrid">
+      ${renderKpiHtml()}
+    </section>
+
+    <section class="workspace">
+      <aside class="panel">
+        <div class="panel-head">
+          <h2>Danh sách lớp</h2>
+          <button type="button" class="btn btn-sm btn-soft" id="asideAddClass">+ Thêm</button>
+        </div>
+        <input type="search" class="search-input" id="classSearchInput" placeholder="Tìm lớp, học sinh, môn..." value="${esc(state.classSearch)}">
+        <ul class="class-list" id="classList">
+          ${renderClassListItems()}
+        </ul>
+      </aside>
+
+      <div>
+        <div id="classDetailBox">
+          ${
+            selected
+              ? renderSelectedClassDetail(selected, classSessions)
+              : `<div class="panel empty-state">Chưa có lớp học nào. Bấm <strong>“+ Thêm lớp”</strong> ở góc trên để bắt đầu!</div>`
+          }
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Bảng tổng hợp số buổi &amp; học phí tháng ${monthVal()}</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Lớp</th>
+                  <th>Học sinh</th>
+                  <th>Đã dạy</th>
+                  <th>Nghỉ</th>
+                  <th>Sắp tới</th>
+                  <th>Đơn giá</th>
+                  <th>Thành tiền</th>
+                  <th>Thu tiền</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="summaryTableBody">
+                ${renderSummaryTableRows()}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+
+  bindClassesTabEvents(selected);
+}
+
+function renderClassStatsHtml(c) {
+  return `
+    <div class="stat-box"><b>${c.taught}</b><span>Buổi đã dạy</span></div>
+    <div class="stat-box"><b>${c.hours}h</b><span>Tổng giờ dạy</span></div>
+    <div class="stat-box"><b>${c.absent}</b><span>Học sinh nghỉ</span></div>
+    <div class="stat-box highlight"><b>${money(c.income)}</b><span>Học phí tháng này</span></div>`;
+}
+
+function renderSessionFilterTabsHtml(sessions) {
+  return `
+    <button type="button" class="session-filter-btn ${state.sessionFilter === "all" ? "active" : ""}" data-sfilter="all">Tất cả (${sessions.length})</button>
+    <button type="button" class="session-filter-btn ${state.sessionFilter === "scheduled" ? "active" : ""}" data-sfilter="scheduled">Sắp dạy (${sessions.filter(x => x.status === "scheduled").length})</button>
+    <button type="button" class="session-filter-btn ${state.sessionFilter === "done" ? "active" : ""}" data-sfilter="done">Đã dạy (${sessions.filter(x => x.status === "done" || x.status === "makeup").length})</button>
+    <button type="button" class="session-filter-btn ${state.sessionFilter === "absent" ? "active" : ""}" data-sfilter="absent">Nghỉ (${sessions.filter(x => x.status === "absent").length})</button>`;
+}
+
+function renderSelectedClassDetail(c, sessions) {
+  const schedChips = (c.schedules || [])
+    .map(s => `<span class="sched-chip">${DAYS[s.day_of_week]} · ${s.start_time}–${s.end_time}</span>`)
+    .join("");
+
+  const today = todayIso();
+  const defStart = c.schedules?.[0]?.start_time || "19:00";
+  const defEnd = c.schedules?.[0]?.end_time || "20:30";
+
+  return `
+    <div class="panel">
+      <div class="class-hero">
+        <div class="class-hero-title">
+          <span class="color-pill" style="background:${esc(c.color || "#0D9488")}"></span>
+          <div>
+            <h2 id="classDetailTitle" data-class-id="${c.id}">${esc(c.name)}</h2>
+            <p class="class-meta-line">
+              ${esc([c.student ? `HS: ${c.student}` : "", c.subject, c.fee ? `${money(c.fee)}/buổi` : ""].filter(Boolean).join(" · "))}
+            </p>
+            ${c.address ? `<p class="class-meta-line">Địa điểm: <strong>${esc(c.address)}</strong></p>` : ""}
+            ${c.note ? `<p class="class-meta-line">${esc(c.note)}</p>` : ""}
+          </div>
+        </div>
+
+        <div class="class-hero-actions">
+          <button type="button" class="btn btn-sm btn-primary" id="routeClassBtn">Chỉ đường</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="editClassBtn">Sửa lớp</button>
+          ${
+            c.schedules?.length
+              ? `<button type="button" class="btn btn-sm btn-soft" id="genMonthBtn">Tạo lịch tháng ${monthVal()}</button>`
+              : ""
+          }
+          <button type="button" class="btn btn-sm btn-soft" data-quick-report="${c.id}">Xuất báo cáo PH</button>
+          <button type="button" class="btn btn-sm btn-danger-ghost" id="delClassBtn">Xóa lớp</button>
+        </div>
+      </div>
+
+      ${schedChips ? `<div class="schedule-chips">${schedChips}</div>` : ""}
+
+      <div class="stats-row" id="classStatsRow">
+        ${renderClassStatsHtml(c)}
+      </div>
+    </div>
+
+    <form class="panel quick-form" id="quickSessionForm">
+      <label>Ngày học
+        <input type="date" name="date" value="${today}" required>
+      </label>
+      <label>Bắt đầu
+        <input type="time" name="start_time" value="${defStart}" required>
+      </label>
+      <label>Kết thúc
+        <input type="time" name="end_time" value="${defEnd}" required>
+      </label>
+      <label>Trạng thái
+        <select name="status">
+          <option value="done">Đã dạy</option>
+          <option value="scheduled">Sắp dạy (Lịch hẹn)</option>
+          <option value="makeup">Dạy bù</option>
+          <option value="absent">Học sinh nghỉ</option>
+        </select>
+      </label>
+      <label class="span-full">Nội dung buổi học / Bài tập về nhà
+        <input name="note" placeholder="VD: Luyện đề giữa kỳ, giao 4 bài tập hình học...">
+      </label>
+      <div class="span-full" style="display:flex;justify-content:flex-end">
+        <button class="btn btn-primary" type="submit">+ Ghi nhận buổi học</button>
+      </div>
+    </form>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Chi tiết các buổi học (${sessions.length})</h3>
+        <div class="session-filter-tabs" id="sessionFilterTabs">
+          ${renderSessionFilterTabsHtml(sessions)}
+        </div>
+      </div>
+
+      <div class="session-cards" id="sessionCardsList">
+        ${renderSessionCardsHtml(sessions)}
+      </div>
+    </div>
+  `;
+}
+
+function renderSessionCardsHtml(sessions) {
+  const list = sessions.filter(s => {
+    if (state.sessionFilter === "all") return true;
+    if (state.sessionFilter === "done") return s.status === "done" || s.status === "makeup";
+    return s.status === state.sessionFilter;
+  });
+  if (!list.length) {
+    return `<div class="empty-state">Không có buổi học nào trong mục này.</div>`;
+  }
+  const today = todayIso();
+  return list
+    .map(s => {
+      const dow = DAYS[new Date(s.date + "T00:00").getDay()];
+      const shortDate = dmy(s.date).slice(0, 5);
+      const isToday = s.date === today;
+      return `
+        <div class="session-card status-${s.status}">
+          <div class="session-card-left">
+            <div class="session-date-box">
+              <span class="dow">${dow}</span>
+              <span class="dmy">${shortDate}</span>
+            </div>
+            <div class="session-info">
+              <div class="session-info-top">
+                <span class="session-time">${s.start_time} – ${s.end_time}</span>
+                <span class="tag ${s.status}">${STATUS[s.status]}</span>
+                ${isToday ? `<span class="tag today-badge">Hôm nay</span>` : ""}
+              </div>
+              <div class="session-note">${esc(s.note || "Chưa có ghi chú bài học")}</div>
+            </div>
+          </div>
+
+          <div class="session-att-bar">
+            <button type="button" class="att-btn done ${s.status === "done" ? "on" : ""}" data-set-status="${s.id}" data-status="done">✓ Đã dạy</button>
+            <button type="button" class="att-btn makeup ${s.status === "makeup" ? "on" : ""}" data-set-status="${s.id}" data-status="makeup">Dạy bù</button>
+            <button type="button" class="att-btn absent ${s.status === "absent" ? "on" : ""}" data-set-status="${s.id}" data-status="absent">HS nghỉ</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-edit-session="${s.id}">Sửa</button>
+            <button type="button" class="btn btn-sm btn-danger-ghost" data-del-session="${s.id}">Xóa</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+}
+
+function bindClassDetailEvents(selected) {
+  $("#routeClassBtn")?.addEventListener("click", () => {
+    if (!selected) return;
+    if (!selected.address) {
+      toast("Lớp chưa có địa điểm dạy. Hãy chọn Tỉnh/Phường để lưu địa chỉ trước nhé!", "warn");
+      openClassModal(selected);
+      return;
+    }
+    openRouteMap(selected.name, selected.address);
+  });
+
+  $("#editClassBtn")?.addEventListener("click", () => {
+    if (selected) openClassModal(selected);
+  });
+
+  $("#genMonthBtn")?.addEventListener("click", async () => {
+    const res = await api(`/api/classes/${selected.id}/generate-sessions?month=${monthVal()}`, { method: "POST" });
+    toast(`Đã tạo thêm ${res.created} buổi vào lịch tháng ${monthVal()}!`);
+    loadAll();
+  });
+
+  $("#delClassBtn")?.addEventListener("click", async () => {
+    if (confirm(`Xóa lớp "${selected.name}" và toàn bộ buổi học của lớp?`)) {
+      await api(`/api/classes/${selected.id}`, { method: "DELETE" });
+      toast("Đã xóa lớp học.");
+      loadAll();
+    }
+  });
+
+  $("#quickSessionForm")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.target));
+    await api("/api/sessions", {
+      method: "POST",
+      body: JSON.stringify({ ...data, class_id: selected.id }),
+    });
+    toast("Đã lưu buổi học!");
+    loadAll();
+  });
+
+  $("#classDetailBox")?.querySelectorAll("[data-quick-report]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.reportClassId = Number(btn.dataset.quickReport);
+      state.activeTab = "report";
+      renderCurrentTab();
+    });
+  });
+
+  $("#sessionFilterTabs")?.addEventListener("click", e => {
+    const btn = e.target.closest("[data-sfilter]");
+    if (!btn) return;
+    state.sessionFilter = btn.dataset.sfilter;
+    $("#sessionFilterTabs").querySelectorAll("[data-sfilter]").forEach(b => b.classList.toggle("active", b === btn));
+    const classSessions = state.monthSessions
+      .filter(s => s.class_id === selected.id)
+      .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
+    $("#sessionCardsList").innerHTML = renderSessionCardsHtml(classSessions);
+  });
+
+  $("#sessionCardsList")?.addEventListener("click", async e => {
+    const statusBtn = e.target.closest("[data-set-status]");
+    if (statusBtn) {
+      const sid = statusBtn.dataset.setStatus;
+      const newStatus = statusBtn.dataset.status;
+      await api(`/api/sessions/${sid}`, {
+        method: "PUT",
+        body: JSON.stringify({ status: newStatus }),
+      });
+      toast(`Đã điểm danh: ${STATUS[newStatus]}`);
+      loadAll();
+      return;
+    }
+    const editBtn = e.target.closest("[data-edit-session]");
+    if (editBtn) {
+      const s = state.monthSessions.find(x => x.id === Number(editBtn.dataset.editSession));
+      if (s) openSessionModal(s);
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-session]");
+    if (delBtn && confirm("Xóa buổi học này?")) {
+      await api(`/api/sessions/${delBtn.dataset.delSession}`, { method: "DELETE" });
+      toast("Đã xóa buổi học.");
+      loadAll();
+    }
+  });
+}
+
+function bindClassesTabEvents(selected) {
+  $("#asideAddClass")?.addEventListener("click", () => openClassModal());
+  $("#classSearchInput")?.addEventListener("input", e => {
+    state.classSearch = e.target.value;
+    $("#classList").innerHTML = renderClassListItems();
+  });
+
+  $("#classList")?.addEventListener("click", e => {
+    const item = e.target.closest("[data-class-id]");
+    if (!item) return;
+    const newId = Number(item.dataset.classId);
+    if (newId === state.selectedClassId) return;
+    state.selectedClassId = newId;
+    $$("#classList .class-card-item").forEach(li => li.classList.toggle("active", Number(li.dataset.classId) === newId));
+    const cls = state.classes.find(c => c.id === newId);
+    if (cls) {
+      const sessions = state.monthSessions
+        .filter(s => s.class_id === cls.id)
+        .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time));
+      $("#classDetailBox").innerHTML = renderSelectedClassDetail(cls, sessions);
+      bindClassDetailEvents(cls);
+    }
+  });
+
+  bindClassDetailEvents(selected);
+
+  $("#summaryTableBody")?.addEventListener("click", async e => {
+    const paidBtn = e.target.closest("[data-toggle-paid]");
+    if (paidBtn) {
+      const classId = Number(paidBtn.dataset.togglePaid);
+      const isPaid = paidBtn.dataset.paid !== "1";
+      await api("/api/payments", {
+        method: "POST",
+        body: JSON.stringify({ class_id: classId, month: monthVal(), is_paid: isPaid }),
+      });
+      toast(isPaid ? "Đã đánh dấu đã thu học phí!" : "Đã chuyển về chưa thu.");
+      loadAll();
+      return;
+    }
+    const repBtn = e.target.closest("[data-quick-report]");
+    if (repBtn) {
+      state.reportClassId = Number(repBtn.dataset.quickReport);
+      state.activeTab = "report";
+      renderCurrentTab();
+    }
+  });
+}
+
+/* ---------- TAB 2: Schedule / Calendar ---------- */
+function renderScheduleTab() {
+  const { reminders } = state.notifications;
+  const upcomingHtml = reminders.length
+    ? `<div class="panel" style="background:#FFFBEB;border-color:#FDE68A">
+        <div class="panel-head" style="margin-bottom:8px">
+          <h3>Nhắc lịch sắp tới (Hôm nay &amp; Ngày mai)</h3>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          ${reminders
+            .map(
+              r => `<button class="btn btn-sm btn-ghost" data-cal-session="${r.session_id}" style="background:#fff">
+                <strong>${esc(r.title)}</strong> · ${esc(r.message)}
+              </button>`
+            )
+            .join("")}
+        </div>
+      </div>`
+    : "";
+
+  $("#appMain").innerHTML = `
+    ${upcomingHtml}
+    <div class="schedule-toolbar">
+      <div>
+        <h2 style="margin:0;font-size:20px">Lịch dạy tháng ${monthVal()}</h2>
+        <span style="font-size:13px;color:var(--muted)">Bấm vào từng buổi học trên lịch để điểm danh nhanh hoặc chỉnh sửa</span>
+      </div>
+      <div class="view-switch">
+        <button id="modeWeek" class="${state.scheduleMode === "week" ? "active" : ""}">Lịch tuần này</button>
+        <button id="modeMonth" class="${state.scheduleMode === "month" ? "active" : ""}">Lịch cả tháng</button>
+      </div>
+    </div>
+    ${state.scheduleMode === "week" ? renderWeekView() : renderMonthView()}
+  `;
+
+  $("#modeWeek").onclick = () => {
+    state.scheduleMode = "week";
+    renderScheduleTab();
+  };
+  $("#modeMonth").onclick = () => {
+    state.scheduleMode = "month";
+    renderScheduleTab();
+  };
+
+  $$("[data-cal-session]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const s = state.monthSessions.find(x => x.id === Number(btn.dataset.calSession));
+      if (s) openSessionModal(s);
+    });
+  });
+}
+
+function renderWeekView() {
+  const now = new Date();
+  const mondayOffset = (now.getDay() + 6) % 7;
+  const monday = new Date(now);
+  monday.setDate(now.getDate() - mondayOffset);
+  const today = todayIso();
+
+  const cols = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const daySessions = state.monthSessions.filter(s => s.date === iso);
+    return `
+      <div class="week-col">
+        <div class="week-col-head ${iso === today ? "today" : ""}">
+          ${DAYS[d.getDay()]} · ${dmy(iso).slice(0, 5)}
+        </div>
+        <div class="week-col-body">
+          ${
+            daySessions.length
+              ? daySessions
+                  .map(
+                    s => `
+                <button class="cal-event" data-cal-session="${s.id}" style="border-left-color:${esc(s.class_color || "#0D9488")}">
+                  <strong>${s.start_time}–${s.end_time}</strong>
+                  <div>${esc(s.class_name)}</div>
+                  <span class="tag ${s.status}" style="margin-top:4px">${STATUS[s.status]}</span>
+                </button>`
+                  )
+                  .join("")
+              : `<div style="color:var(--muted);font-size:12px;text-align:center;margin-top:20px">Trống</div>`
+          }
+        </div>
+      </div>`;
+  }).join("");
+
+  return `<div class="week-grid">${cols}</div>`;
+}
+
+function renderMonthView() {
+  const [y, m] = monthVal().split("-").map(Number);
+  const firstDay = new Date(y, m - 1, 1);
+  const lastDate = new Date(y, m, 0).getDate();
+  const startPad = (firstDay.getDay() + 6) % 7; // Mon=0..Sun=6
+  const today = todayIso();
+
+  const headers = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "CN"]
+    .map(d => `<div class="cal-dow">${d}</div>`)
+    .join("");
+
+  let cells = "";
+  for (let i = 0; i < startPad; i++) cells += `<div class="cal-cell other"></div>`;
+
+  for (let day = 1; day <= lastDate; day++) {
+    const iso = `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const list = state.monthSessions.filter(s => s.date === iso);
+    cells += `
+      <div class="cal-cell ${iso === today ? "today" : ""}">
+        <div class="cal-day-num">${day}</div>
+        ${list
+          .map(
+            s => `
+          <button class="cal-event" data-cal-session="${s.id}" style="border-left-color:${esc(s.class_color || "#0D9488")}">
+            <strong>${s.start_time} ${esc(s.class_name)}</strong>
+            <span>${STATUS[s.status]}</span>
+          </button>`
+          )
+          .join("")}
+      </div>`;
+  }
+
+  return `<div class="cal-grid">${headers}${cells}</div>`;
+}
+
+/* ---------- TAB 3: Students CRUD ---------- */
+function renderStudentRows() {
+  const q = state.studentSearch.trim().toLowerCase();
+  const list = state.students.filter(
+    st => !q || [st.name, st.parent_name, st.grade, st.parent_phone].some(v => (v || "").toLowerCase().includes(q))
+  );
+  return list.length
+    ? list
+        .map(
+          st => `
+      <tr>
+        <td><strong>${esc(st.name)}</strong>${st.phone ? `<div style="font-size:12px;color:var(--muted)">${esc(st.phone)}</div>` : ""}</td>
+        <td>${esc(st.grade || "—")}</td>
+        <td>${esc(st.parent_name || "—")}</td>
+        <td>${esc(st.parent_phone || "—")}</td>
+        <td>${esc(st.address || "—")}</td>
+        <td><span class="tag scheduled">${st.class_count} lớp</span></td>
+        <td>${esc(st.note || "—")}</td>
+        <td class="td-actions">
+          <button type="button" class="btn btn-sm btn-ghost" data-edit-student="${st.id}">Sửa</button>
+          <button type="button" class="btn btn-sm btn-danger-ghost" data-del-student="${st.id}">Xóa</button>
+        </td>
+      </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="8" class="empty-state">Chưa có hồ sơ học sinh nào.</td></tr>`;
+}
+
+function renderStudentsTab() {
+  $("#appMain").innerHTML = `
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Danh sách Học sinh (${state.students.length})</h2>
+          <span style="font-size:13px;color:var(--muted)">Quản lý thông tin học sinh và liên hệ phụ huynh</span>
+        </div>
+        <button type="button" class="btn btn-primary" id="addStudentBtn">+ Thêm học sinh</button>
+      </div>
+
+      <input type="search" class="search-input" id="studentSearchInput" placeholder="Tìm tên học sinh, phụ huynh, SĐT, khối lớp..." value="${esc(state.studentSearch)}" style="max-width:380px">
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Học sinh</th>
+              <th>Khối / Lớp</th>
+              <th>Phụ huynh</th>
+              <th>SĐT Phụ huynh</th>
+              <th>Địa chỉ</th>
+              <th>Số lớp</th>
+              <th>Ghi chú</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="studentsTbody">
+            ${renderStudentRows()}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $("#addStudentBtn").onclick = () => openStudentModal();
+  $("#studentSearchInput").oninput = e => {
+    state.studentSearch = e.target.value;
+    $("#studentsTbody").innerHTML = renderStudentRows();
+  };
+
+  $("#studentsTbody").addEventListener("click", async e => {
+    const editBtn = e.target.closest("[data-edit-student]");
+    if (editBtn) {
+      const st = state.students.find(x => x.id === Number(editBtn.dataset.editStudent));
+      if (st) openStudentModal(st);
+      return;
+    }
+    const delBtn = e.target.closest("[data-del-student]");
+    if (delBtn && confirm("Xóa hồ sơ học sinh này? (Các lớp liên kết vẫn được giữ lại)")) {
+      await api(`/api/students/${delBtn.dataset.delStudent}`, { method: "DELETE" });
+      toast("Đã xóa hồ sơ học sinh.");
+      loadAll();
+    }
+  });
+}
+
+/* ---------- TAB 4: Parent Report ---------- */
+function renderReportTab() {
+  if (!state.classes.length) {
+    $("#appMain").innerHTML = `<div class="panel empty-state">Chưa có lớp học nào để tạo báo cáo.</div>`;
+    return;
+  }
+
+  const cls = state.classes.find(c => c.id === state.reportClassId) || state.classes[0];
+  const sessions = state.monthSessions
+    .filter(s => s.class_id === cls.id && s.status !== "scheduled")
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  $("#appMain").innerHTML = `
+    <div class="panel no-print">
+      <div class="report-controls">
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600">
+          Chọn lớp xuất báo cáo
+          <select id="reportClassSelect">
+            ${state.classes.map(c => `<option value="${c.id}" ${c.id === cls.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+          </select>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600">
+          Nhận xét chung gửi phụ huynh
+          <input id="reportNoteInput" value="${esc(state.reportNote)}" placeholder="Nhập lời nhắn cho phụ huynh...">
+        </label>
+        <div class="report-actions">
+          <button class="btn btn-primary" id="downloadReportHtml">Tải file HTML</button>
+          <button class="btn btn-soft" id="printReportBtn">In / Lưu PDF</button>
+          <button class="btn btn-ghost" id="copyZaloBtn">Sao chép gửi Zalo</button>
+        </div>
+      </div>
+    </div>
+
+    <article class="report-sheet" id="reportSheet">
+      <div class="report-header">
+        <div>
+          <h2>BÁO CÁO HỌC TẬP &amp; HỌC PHÍ</h2>
+          <p>Tháng ${monthVal().split("-").reverse().join("/")} · Lớp ${esc(cls.name)}</p>
+        </div>
+        <div style="text-align:right;font-size:13px;color:var(--muted)">
+          <div>Ngày lập: ${dmy(todayIso())}</div>
+          <div>Trạng thái: <strong>${cls.is_paid ? "Đã thanh toán" : "Chưa thanh toán"}</strong></div>
+        </div>
+      </div>
+
+      <div class="report-info-grid">
+        <div><strong>Học sinh:</strong> ${esc(cls.student || "—")}</div>
+        <div><strong>Môn học:</strong> ${esc(cls.subject || "—")}</div>
+        <div><strong>Phụ huynh:</strong> ${esc(cls.parent_name || "—")}</div>
+        <div><strong>SĐT Phụ huynh:</strong> ${esc(cls.parent_phone || "—")}</div>
+      </div>
+
+      <div class="report-summary-boxes">
+        <div class="report-box"><b>${cls.taught}</b><span>Số buổi đã học</span></div>
+        <div class="report-box"><b>${cls.absent}</b><span>Số buổi nghỉ</span></div>
+        <div class="report-box"><b>${money(cls.fee)}</b><span>Học phí / buổi</span></div>
+        <div class="report-box fee"><b>${money(cls.income)}</b><span>Tổng học phí</span></div>
+      </div>
+
+      <h3 style="margin:0 0 10px;font-size:15px">Chi tiết các buổi học trong tháng</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>STT</th><th>Ngày học</th><th>Thời gian</th><th>Trạng thái</th><th>Nội dung &amp; Nhận xét</th></tr>
+          </thead>
+          <tbody>
+            ${
+              sessions.length
+                ? sessions
+                    .map(
+                      (s, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td>${DAYS[new Date(s.date + "T00:00").getDay()]}, ${dmy(s.date)}</td>
+                    <td>${s.start_time}–${s.end_time}</td>
+                    <td><span class="tag ${s.status}">${STATUS[s.status]}</span></td>
+                    <td>${esc(s.note || "Hoàn thành nội dung buổi học")}</td>
+                  </tr>`
+                    )
+                    .join("")
+                : `<tr><td colspan="5" class="empty-state">Chưa có buổi học nào được điểm danh trong tháng này.</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="report-note-box">
+        <strong>Nhận xét của gia sư:</strong>
+        <p style="margin:6px 0 0" id="reportNotePreview">${esc(state.reportNote)}</p>
+      </div>
+    </article>
+  `;
+
+  $("#reportClassSelect").onchange = e => {
+    state.reportClassId = Number(e.target.value);
+    renderReportTab();
+  };
+  $("#reportNoteInput").oninput = e => {
+    state.reportNote = e.target.value;
+    $("#reportNotePreview").textContent = state.reportNote;
+  };
+  $("#printReportBtn").onclick = () => window.print();
+
+  $("#copyZaloBtn").onclick = async () => {
+    const lines = [
+      `BÁO CÁO HỌC TẬP THÁNG ${monthVal().split("-").reverse().join("/")}`,
+      `Lớp: ${cls.name}${cls.student ? ` (HS: ${cls.student})` : ""}`,
+      `- Số buổi đã học: ${cls.taught} buổi (${cls.hours} giờ)`,
+      `- Số buổi nghỉ: ${cls.absent} buổi`,
+      `- Học phí: ${money(cls.fee)}/buổi`,
+      `=> Tổng học phí: ${money(cls.income)}`,
+      "",
+      "Chi tiết buổi học:",
+      ...sessions.map(
+        s => `• ${dmy(s.date)} (${s.start_time}–${s.end_time}) [${STATUS[s.status]}]: ${s.note || "Đã hoàn thành"}`
+      ),
+      "",
+      `Nhận xét: ${state.reportNote}`,
+    ];
+    await navigator.clipboard.writeText(lines.join("\n"));
+    toast("Đã sao chép báo cáo để gửi Zalo!");
+  };
+
+  $("#downloadReportHtml").onclick = () => {
+    const content = `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Báo cáo ${esc(cls.name)} - ${monthVal()}</title><style>body{font-family:"Segoe UI",Arial,sans-serif;background:#f1f5f9;margin:0;padding:24px;color:#0f172a}.report-sheet{background:#fff;max-width:820px;margin:0 auto;padding:30px;border-radius:14px;border:1px solid #e2e8f0}.report-header{display:flex;justify-content:space-between;border-bottom:2px solid #0d9488;padding-bottom:14px;margin-bottom:18px}.report-header h2{margin:0;color:#0f766e}.report-info-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;background:#f8fafc;padding:14px;border-radius:10px;margin-bottom:18px;font-size:14px}.report-summary-boxes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}.report-box{border:1px solid #e2e8f0;border-radius:10px;padding:12px;text-align:center}.report-box b{display:block;font-size:20px}.report-box.fee{background:#f0fdfa;border-color:#99f6e4}.report-box.fee b{color:#0f766e}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e2e8f0}th{background:#f8fafc;color:#64748b;font-size:12px}.tag{padding:2px 8px;border-radius:99px;font-size:12px;font-weight:600}.tag.done{background:#d1fae5;color:#065f46}.tag.makeup{background:#fef3c7;color:#92400e}.tag.absent{background:#fee2e2;color:#991b1b}.report-note-box{margin-top:18px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px}</style></head><body>${$("#reportSheet").outerHTML}</body></html>`;
+    const blob = new Blob([content], { type: "text/html;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `Bao-cao-${cls.name.replace(/[^a-zA-Z0-9_-]+/g, "-")}-${monthVal()}.html`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast("Đã tải file báo cáo riêng cho phụ huynh!");
+  };
+}
+
+/* ---------- Modals ---------- */
+function addScheduleSlotRow(slot = { day_of_week: 1, start_time: "19:00", end_time: "20:30" }) {
+  const row = document.createElement("div");
+  row.className = "slot-row";
+  row.innerHTML = `
+    <select class="slot-day">
+      ${DAYS.map((d, i) => `<option value="${i}" ${i === slot.day_of_week ? "selected" : ""}>${d}</option>`).join("")}
+    </select>
+    <input type="time" class="slot-start" value="${slot.start_time}" required>
+    <input type="time" class="slot-end" value="${slot.end_time}" required>
+    <button type="button" class="btn btn-sm btn-danger-ghost remove-slot">Xóa</button>
+  `;
+  row.querySelector(".remove-slot").onclick = () => row.remove();
+  $("#scheduleSlots").appendChild(row);
+}
+
+let vnUnits = [];
+let leafletMap = null;
+let routeLayer = null;
+
+async function ensureVnUnits() {
+  if (vnUnits.length) return vnUnits;
+  try {
+    const r = await fetch("vn_units.json");
+    if (r.ok) vnUnits = await r.json();
+  } catch {}
+  return vnUnits;
+}
+
+function populateWardSelect(provinceName, selectedWard = "") {
+  const wardSel = $("#classWardSelect");
+  const prov = vnUnits.find(p => p.name === provinceName);
+  if (!prov) {
+    wardSel.innerHTML = `<option value="">-- Chọn Phường / Xã --</option>`;
+    wardSel.disabled = true;
+    return;
+  }
+  wardSel.disabled = false;
+  wardSel.innerHTML =
+    `<option value="">-- Chọn Phường / Xã --</option>` +
+    prov.wards.map(w => `<option value="${esc(w)}" ${w === selectedWard ? "selected" : ""}>${esc(w)}</option>`).join("");
+}
+
+async function openClassModal(cls = null) {
+  await ensureVnUnits();
+  state.editingClassId = cls ? cls.id : null;
+  $("#classDialogTitle").textContent = cls ? "Chỉnh sửa lớp học" : "Thêm lớp mới";
+  const form = $("#classForm");
+  form.reset();
+
+  $("#classStudentSelect").innerHTML =
+    `<option value="">-- Nhập tay bên cạnh --</option>` +
+    state.students.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+
+  const provSel = $("#classProvinceSelect");
+  provSel.innerHTML =
+    `<option value="">-- Chọn Tỉnh / Thành phố --</option>` +
+    vnUnits.map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join("");
+  populateWardSelect("");
+  $("#classStreetInput").value = "";
+
+  $("#scheduleSlots").innerHTML = "";
+  if (cls) {
+    form.name.value = cls.name;
+    form.student_id.value = cls.student_id || "";
+    form.student.value = cls.student || "";
+    form.subject.value = cls.subject || "";
+    form.fee.value = cls.fee || 0;
+    form.note.value = cls.note || "";
+    if (cls.address) {
+      const parts = cls.address.split(",").map(s => s.trim()).filter(Boolean);
+      const matchedProv = vnUnits.find(p => parts.includes(p.name));
+      if (matchedProv) {
+        provSel.value = matchedProv.name;
+        const matchedWard = matchedProv.wards.find(w => parts.includes(w)) || "";
+        populateWardSelect(matchedProv.name, matchedWard);
+        const streetParts = parts.filter(x => x !== matchedProv.name && x !== matchedWard);
+        $("#classStreetInput").value = streetParts.join(", ");
+      } else {
+        $("#classStreetInput").value = cls.address;
+      }
+    }
+    const colorRadio = form.querySelector(`input[name="color"][value="${cls.color || "#0D9488"}"]`);
+    if (colorRadio) colorRadio.checked = true;
+    (cls.schedules || []).forEach(s => addScheduleSlotRow(s));
+  } else {
+    addScheduleSlotRow();
+  }
+  $("#classDialog").showModal();
+}
+
+function openRouteMap(title, address) {
+  $("#mapDialogTitle").textContent = `Chỉ đường: ${title}`;
+  $("#mapDestText").textContent = `Lớp: ${title}`;
+  $("#mapOriginInput").value = localStorage.getItem("nt_origin") || "";
+  $("#mapDestInput").value = address || "";
+  $("#openGmapsLink").href = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address || "")}&travelmode=two-wheeler`;
+  $("#mapDialog").showModal();
+
+  if ($("#mapOriginInput").value.trim() && $("#mapDestInput").value.trim()) {
+    calculateAndRenderRoute();
+  } else if ($("#mapDestInput").value.trim()) {
+    $("#mapStats").textContent = "Đang hiển thị điểm đến trên Google Maps. Nhập Điểm bắt đầu (hoặc bấm Lấy GPS) rồi bấm “Tìm đường”.";
+    $("#gmapFrame").src = `https://maps.google.com/maps?q=${encodeURIComponent($("#mapDestInput").value.trim())}&hl=vi&output=embed`;
+  } else {
+    $("#mapStats").textContent = "Nhập điểm bắt đầu và điểm đến rồi bấm “Tìm đường”.";
+    $("#gmapFrame").src = "";
+  }
+}
+
+function calculateAndRenderRoute() {
+  const origin = $("#mapOriginInput").value.trim();
+  const destination = $("#mapDestInput").value.trim();
+  if (!origin || !destination) {
+    toast("Vui lòng nhập đủ Điểm bắt đầu và Điểm đến.", "warn");
+    return;
+  }
+  localStorage.setItem("nt_origin", origin);
+  $("#openGmapsLink").href = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}&travelmode=two-wheeler`;
+  $("#mapStats").innerHTML = `<span>Tuyến đường: <strong>${esc(origin)}</strong> → <strong>${esc(destination)}</strong></span>`;
+  $("#gmapFrame").src = `https://maps.google.com/maps?saddr=${encodeURIComponent(origin)}&daddr=${encodeURIComponent(destination)}&hl=vi&dirflg=d&output=embed`;
+}
+
+function openStudentModal(st = null) {
+  state.editingStudentId = st ? st.id : null;
+  $("#studentDialogTitle").textContent = st ? "Cập nhật học sinh" : "Thêm học sinh mới";
+  const form = $("#studentForm");
+  form.reset();
+  if (st) {
+    form.name.value = st.name || "";
+    form.grade.value = st.grade || "";
+    form.phone.value = st.phone || "";
+    form.parent_name.value = st.parent_name || "";
+    form.parent_phone.value = st.parent_phone || "";
+    form.address.value = st.address || "";
+    form.note.value = st.note || "";
+  }
+  $("#studentDialog").showModal();
+}
+
+function openSessionModal(s) {
+  state.editingSessionId = s.id;
+  const form = $("#sessionFormModal");
+  $("#sessionClassBanner").textContent = `${s.class_name || ""} ${s.student ? "· HS: " + s.student : ""}`;
+  form.date.value = s.date;
+  form.status.value = s.status;
+  form.start_time.value = s.start_time;
+  form.end_time.value = s.end_time;
+  form.note.value = s.note || "";
+  $("#sessionDialog").showModal();
+}
+
+/* ---------- Global Event Bindings ---------- */
+$$(".nav-tab").forEach(btn => {
+  btn.onclick = () => {
+    state.activeTab = btn.dataset.tab;
+    renderCurrentTab();
+  };
+});
+
+$("#addClassBtn").onclick = () => openClassModal();
+$("#closeClassDialog").onclick = $("#cancelClass").onclick = () => $("#classDialog").close();
+$("#addSlotBtn").onclick = () => addScheduleSlotRow();
+
+$("#classStudentSelect").onchange = e => {
+  const st = state.students.find(x => x.id === Number(e.target.value));
+  if (st) $("#classStudentInput").value = st.name;
+};
+
+$("#classProvinceSelect").onchange = e => populateWardSelect(e.target.value);
+$("#closeMapDialog").onclick = $("#closeMapBtn").onclick = () => $("#mapDialog").close();
+$("#mapRouteForm").onsubmit = e => {
+  e.preventDefault();
+  calculateAndRenderRoute();
+};
+$("#mapUseGpsBtn").onclick = () => {
+  if (!navigator.geolocation) {
+    toast("Trình duyệt không hỗ trợ GPS.", "warn");
+    return;
+  }
+  $("#mapUseGpsBtn").disabled = true;
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      $("#mapOriginInput").value = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+      $("#mapUseGpsBtn").disabled = false;
+      calculateAndRenderRoute();
+    },
+    () => {
+      toast("Không lấy được GPS, bạn hãy tự nhập địa chỉ bắt đầu.", "warn");
+      $("#mapUseGpsBtn").disabled = false;
+    },
+    { enableHighAccuracy: true, timeout: 8000 }
+  );
+};
+
+$("#classForm").onsubmit = async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const schedules = $$("#scheduleSlots .slot-row").map(row => ({
+    day_of_week: Number(row.querySelector(".slot-day").value),
+    start_time: row.querySelector(".slot-start").value,
+    end_time: row.querySelector(".slot-end").value,
+  }));
+
+  const fullAddress = [
+    $("#classStreetInput").value.trim(),
+    $("#classWardSelect").value.trim(),
+    $("#classProvinceSelect").value.trim(),
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const payload = {
+    name: fd.get("name"),
+    student_id: fd.get("student_id") ? Number(fd.get("student_id")) : null,
+    student: fd.get("student"),
+    subject: fd.get("subject"),
+    fee: Number(fd.get("fee")) || 0,
+    color: fd.get("color") || "#0D9488",
+    address: fullAddress,
+    note: fd.get("note"),
+    schedules,
+    generate_month: $("#autoGenSchedule").checked ? monthVal() : "",
+  };
+
+  if (state.editingClassId) {
+    const res = await api(`/api/classes/${state.editingClassId}`, { method: "PUT", body: JSON.stringify(payload) });
+    toast(res.generated_sessions ? `Đã cập nhật lớp & ${res.generated_sessions} buổi vào lịch!` : "Đã cập nhật lớp học.");
+  } else {
+    const res = await api("/api/classes", { method: "POST", body: JSON.stringify(payload) });
+    state.selectedClassId = res.id;
+    toast(
+      res.generated_sessions
+        ? `Đã thêm lớp & tự động tạo ${res.generated_sessions} buổi vào lịch + thông báo!`
+        : "Đã thêm lớp học mới!"
+    );
+  }
+  $("#classDialog").close();
+  loadAll();
+};
+
+$("#closeStudentDialog").onclick = $("#cancelStudent").onclick = () => $("#studentDialog").close();
+$("#studentForm").onsubmit = async e => {
+  e.preventDefault();
+  const payload = Object.fromEntries(new FormData(e.target));
+  if (state.editingStudentId) {
+    await api(`/api/students/${state.editingStudentId}`, { method: "PUT", body: JSON.stringify(payload) });
+    toast("Đã cập nhật thông tin học sinh.");
+  } else {
+    await api("/api/students", { method: "POST", body: JSON.stringify(payload) });
+    toast("Đã thêm học sinh mới!");
+  }
+  $("#studentDialog").close();
+  loadAll();
+};
+
+$("#closeSessionDialog").onclick = $("#cancelSessionModal").onclick = () => $("#sessionDialog").close();
+$("#sessionFormModal").onsubmit = async e => {
+  e.preventDefault();
+  const payload = Object.fromEntries(new FormData(e.target));
+  await api(`/api/sessions/${state.editingSessionId}`, { method: "PUT", body: JSON.stringify(payload) });
+  toast("Đã cập nhật buổi học!");
+  $("#sessionDialog").close();
+  loadAll();
+};
+$("#deleteSessionModalBtn").onclick = async () => {
+  if (confirm("Xóa buổi học này?")) {
+    await api(`/api/sessions/${state.editingSessionId}`, { method: "DELETE" });
+    toast("Đã xóa buổi học.");
+    $("#sessionDialog").close();
+    loadAll();
+  }
+};
+
+$("#notifBtn").onclick = e => {
+  e.stopPropagation();
+  $("#notifPanel").classList.toggle("hidden");
+};
+document.addEventListener("click", e => {
+  if (!e.target.closest(".notif-wrap")) $("#notifPanel").classList.add("hidden");
+});
+$("#readAllNotif").onclick = async () => {
+  await api("/api/notifications/read-all", { method: "POST" });
+  loadAll();
+};
+$("#enableBrowserNotif").onclick = async () => {
+  if (!("Notification" in window)) {
+    toast("Trình duyệt không hỗ trợ thông báo desktop.", "warn");
+    return;
+  }
+  const perm = await Notification.requestPermission();
+  if (perm === "granted") {
+    toast("Đã bật thông báo nhắc lịch trên trình duyệt!");
+    triggerBrowserReminders();
+  } else {
+    toast("Bạn đã từ chối quyền thông báo.", "warn");
+  }
+};
+
+$("#month").value = todayIso().slice(0, 7);
+$("#month").onchange = loadAll;
+
+/* ---------- AI Chatbot ---------- */
+let aiHistory = [];
+const AI_WELCOME =
+  "Xin chào! Tôi là Trợ lý AI của **Note Teacher**. Bạn có thể hỏi tôi về lịch dạy hôm nay, doanh thu tháng, học phí chưa thu, báo cáo phụ huynh — hoặc bất kỳ câu hỏi nào khác!";
+
+function navigateFromAi(target) {
+  const [tab, idStr] = target.split(":");
+  if (tab === "classes") {
+    if (idStr && state.classes.some(c => c.id === Number(idStr))) {
+      state.selectedClassId = Number(idStr);
+    }
+    state.activeTab = "classes";
+  } else if (tab === "report") {
+    if (idStr && state.classes.some(c => c.id === Number(idStr))) {
+      state.reportClassId = Number(idStr);
+    }
+    state.activeTab = "report";
+  } else if (tab === "schedule" || tab === "students") {
+    state.activeTab = tab;
+  }
+  renderCurrentTab();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function renderAiMessages() {
+  const box = $("#aiMessages");
+  if (!aiHistory.length) {
+    box.innerHTML = `<div class="ai-msg model">${formatAiText(AI_WELCOME).html}</div>`;
+    return;
+  }
+  box.innerHTML = aiHistory
+    .map(m => {
+      if (m.role === "user") {
+        return `<div class="ai-msg user">${esc(m.text)}</div>`;
+      }
+      const { html, links } = formatAiText(m.text);
+      const linksHtml = links.length
+        ? `<div class="ai-nav-links">${links
+            .map(
+              l =>
+                `<button type="button" class="ai-nav-link" data-ai-nav="${esc(l.target)}">→ ${esc(l.label)}</button>`
+            )
+            .join("")}</div>`
+        : "";
+      return `<div class="ai-msg model">${html}${linksHtml}</div>`;
+    })
+    .join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+function formatAiText(raw) {
+  const links = [];
+  const cleaned = String(raw || "").replace(/\[\[nav:([^|\]]+)\|([^\]]+)\]\]/g, (_, target, label) => {
+    if (!links.some(x => x.target === target && x.label === label)) {
+      links.push({ target: target.trim(), label: label.trim() });
+    }
+    return "";
+  });
+  let html = esc(cleaned.trim());
+  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/\n/g, "<br>");
+  return { html, links };
+}
+
+async function sendAiMessage(text) {
+  const msg = text.trim();
+  if (!msg) return;
+  aiHistory.push({ role: "user", text: msg });
+  renderAiMessages();
+
+  const box = $("#aiMessages");
+  const loadingEl = document.createElement("div");
+  loadingEl.className = "ai-msg model loading";
+  loadingEl.textContent = "Đang suy nghĩ...";
+  box.appendChild(loadingEl);
+  box.scrollTop = box.scrollHeight;
+  $("#aiSendBtn").disabled = true;
+
+  try {
+    const res = await api("/api/ai/chat", {
+      method: "POST",
+      body: JSON.stringify({
+        message: msg,
+        month: monthVal(),
+        history: aiHistory.slice(0, -1).slice(-8),
+      }),
+    });
+    aiHistory.push({ role: "model", text: res.reply });
+  } catch (err) {
+    aiHistory.push({ role: "model", text: "Xin lỗi, hiện không gọi được AI: " + err.message });
+  } finally {
+    loadingEl.remove();
+    $("#aiSendBtn").disabled = false;
+    renderAiMessages();
+  }
+}
+
+$("#aiFab").onclick = () => {
+  $("#aiChatBox").classList.remove("hidden");
+  $("#aiFab").classList.add("hidden");
+  renderAiMessages();
+  $("#aiInput").focus();
+};
+$("#aiCloseBtn").onclick = () => {
+  $("#aiChatBox").classList.add("hidden");
+  $("#aiFab").classList.remove("hidden");
+};
+$("#aiClearBtn").onclick = () => {
+  aiHistory = [];
+  renderAiMessages();
+};
+$("#aiForm").onsubmit = e => {
+  e.preventDefault();
+  const val = $("#aiInput").value;
+  $("#aiInput").value = "";
+  sendAiMessage(val);
+};
+$("#aiQuickPrompts").addEventListener("click", e => {
+  const chip = e.target.closest("[data-prompt]");
+  if (chip) sendAiMessage(chip.dataset.prompt);
+});
+$("#aiMessages").addEventListener("click", e => {
+  const btn = e.target.closest("[data-ai-nav]");
+  if (btn) navigateFromAi(btn.dataset.aiNav);
+});
+
+if (location.port === "5500") {
+  toast("Bạn đang mở qua Live Server (cổng 5500) nên trang sẽ tự F5 khi lưu dữ liệu. Hãy mở trực tiếp http://127.0.0.1:8000 để mượt hoàn toàn!", "warn");
+}
+
+loadAll();
