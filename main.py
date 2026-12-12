@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 BASE = Path(__file__).parent
-load_dotenv(BASE / ".env")
+load_dotenv(BASE / ".env", override=True)
 
 MYSQL_HOST = os.environ.get("MYSQL_HOST", "127.0.0.1")
 MYSQL_PORT = int(os.environ.get("MYSQL_PORT", "3306"))
@@ -48,21 +48,44 @@ class _DBSession:
 
 @contextmanager
 def db():
-    try:
-        conn = pymysql.connect(
-            host=MYSQL_HOST,
-            port=MYSQL_PORT,
-            user=MYSQL_USER,
-            password=MYSQL_PASSWORD,
-            database=MYSQL_DATABASE,
-            charset="utf8mb4",
-            cursorclass=pymysql.cursors.DictCursor,
-            autocommit=False,
-        )
-    except pymysql.MySQLError as e:
+    load_dotenv(BASE / ".env", override=True)
+    host = os.environ.get("MYSQL_HOST", "127.0.0.1")
+    port = int(os.environ.get("MYSQL_PORT", "3306"))
+    user = os.environ.get("MYSQL_USER", "root")
+    password = os.environ.get("MYSQL_PASSWORD", "")
+    database = os.environ.get("MYSQL_DATABASE", "note_teacher")
+
+    conn = None
+    last_err = None
+    for h in dict.fromkeys([host, "127.0.0.1", "localhost"]):
+        try:
+            conn = pymysql.connect(
+                host=h,
+                port=port,
+                user=user,
+                password=password,
+                database=database,
+                charset="utf8mb4",
+                cursorclass=pymysql.cursors.DictCursor,
+                autocommit=False,
+                connect_timeout=5,
+            )
+            break
+        except pymysql.MySQLError as e:
+            last_err = e
+            if e.args[0] == 2003:
+                continue
+            raise HTTPException(
+                500,
+                f"Lỗi kết nối MySQL ({e.args[0]}): {e.args[1] if len(e.args) > 1 else ''}",
+            )
+
+    if conn is None:
+        code = last_err.args[0] if last_err else 2003
+        msg = last_err.args[1] if last_err and len(last_err.args) > 1 else ""
         raise HTTPException(
             500,
-            f"Lỗi kết nối MySQL ({e.args[0]}): kiểm tra MYSQL_HOST/USER/PASSWORD/DATABASE trong file .env",
+            f"Lỗi kết nối MySQL ({code}): {msg}. Kiểm tra dịch vụ MySQL và file .env",
         )
     sess = _DBSession(conn)
     try:
@@ -228,6 +251,13 @@ LEFT JOIN sessions s ON s.class_id = c.id AND s.date LIKE %s
 GROUP BY c.id
 ORDER BY c.name
 """
+
+
+@app.get("/api/health")
+def health():
+    with db() as c:
+        c.execute("SELECT 1")
+    return {"ok": True, "database": MYSQL_DATABASE}
 
 
 # ---------- Students CRUD ----------
