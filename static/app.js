@@ -25,6 +25,10 @@ let state = {
   editingSessionId: null,
   reportClassId: null,
   reportNote: "Học sinh tiếp thu bài tốt, cần duy trì làm bài tập về nhà đầy đủ.",
+  quizClassId: null,
+  quizzes: [],
+  activeQuizId: null,
+  quizMode: "list", // "list" | "play" | "game"
 };
 
 const esc = t =>
@@ -151,11 +155,13 @@ function triggerBrowserReminders() {
 
 /* ---------- Tab Router ---------- */
 function renderCurrentTab() {
+  if (typeof stopWarmupGameTimer === "function") stopWarmupGameTimer();
   $$(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === state.activeTab));
   if (state.activeTab === "classes") renderClassesTab();
   else if (state.activeTab === "schedule") renderScheduleTab();
   else if (state.activeTab === "students") renderStudentsTab();
   else if (state.activeTab === "report") renderReportTab();
+  else if (state.activeTab === "quiz") renderQuizTab();
 }
 
 /* ---------- TAB 1: Classes & Summary ---------- */
@@ -384,6 +390,7 @@ function renderSelectedClassDetail(c, sessions) {
               : ""
           }
           <button type="button" class="btn btn-sm btn-soft" data-quick-report="${c.id}">Xuất báo cáo PH</button>
+          <button type="button" class="btn btn-sm btn-soft" data-quick-quiz="${c.id}">Đề &amp; Quiz</button>
           <button type="button" class="btn btn-sm btn-danger-ghost" id="delClassBtn">Xóa lớp</button>
         </div>
       </div>
@@ -524,6 +531,15 @@ function bindClassDetailEvents(selected) {
     btn.addEventListener("click", () => {
       state.reportClassId = Number(btn.dataset.quickReport);
       state.activeTab = "report";
+      renderCurrentTab();
+    });
+  });
+
+  $("#classDetailBox")?.querySelectorAll("[data-quick-quiz]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.quizClassId = Number(btn.dataset.quickQuiz);
+      state.quizMode = "list";
+      state.activeTab = "quiz";
       renderCurrentTab();
     });
   });
@@ -1395,6 +1411,544 @@ $("#aiMessages").addEventListener("click", e => {
 
 if (location.port === "5500") {
   toast("Bạn đang mở qua Live Server (cổng 5500) nên trang sẽ tự F5 khi lưu dữ liệu. Hãy mở trực tiếp http://127.0.0.1:8000 để mượt hoàn toàn!", "warn");
+}
+
+/* ---------- TAB 5: Class Quizzes & Warm-up Game ---------- */
+let selectedQuizFile = null;
+let gameTimerId = null;
+
+function stopWarmupGameTimer() {
+  if (gameTimerId) {
+    clearInterval(gameTimerId);
+    gameTimerId = null;
+  }
+}
+
+async function renderQuizTab() {
+  stopWarmupGameTimer();
+  if (!state.classes.length) {
+    $("#appMain").innerHTML = `<div class="panel empty-state">Chưa có lớp học nào. Hãy tạo lớp trước để tải đề và mở trò chơi ôn tập cho lớp đó!</div>`;
+    return;
+  }
+
+  if (!state.classes.some(c => c.id === state.quizClassId)) {
+    state.quizClassId = state.selectedClassId || state.classes[0].id;
+  }
+  const cls = state.classes.find(c => c.id === state.quizClassId) || state.classes[0];
+
+  $("#appMain").innerHTML = `
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Kho Đề, Quiz &amp; Trò chơi ôn tập</h2>
+          <span style="font-size:13px;color:var(--muted)">Phân riêng theo từng lớp — chỉ lớp đang chọn mới mở được bộ đề &amp; trò chơi này</span>
+        </div>
+        <select id="quizClassSelect" style="width:auto;min-width:220px;font-weight:700">
+          ${state.classes.map(c => `<option value="${c.id}" ${c.id === cls.id ? "selected" : ""}>Lớp: ${esc(c.name)}</option>`).join("")}
+        </select>
+      </div>
+    </div>
+    <div id="quizWorkspace"><div class="panel empty-state">Đang tải bộ đề của lớp ${esc(cls.name)}...</div></div>
+  `;
+
+  $("#quizClassSelect").onchange = e => {
+    state.quizClassId = Number(e.target.value);
+    state.quizMode = "list";
+    state.activeQuizId = null;
+    renderQuizTab();
+  };
+
+  try {
+    state.quizzes = await api(`/api/quizzes?class_id=${cls.id}`);
+  } catch {
+    state.quizzes = [];
+  }
+  renderQuizWorkspace(cls);
+}
+
+function renderQuizWorkspace(cls) {
+  const ws = $("#quizWorkspace");
+  if (!ws) return;
+
+  if (state.quizMode === "play") {
+    const qz = state.quizzes.find(x => x.id === state.activeQuizId);
+    if (qz) {
+      renderQuizPlayer(ws, cls, qz);
+      return;
+    }
+  }
+  if (state.quizMode === "game") {
+    const qz = state.quizzes.find(x => x.id === state.activeQuizId);
+    if (qz) {
+      renderWarmupGame(ws, cls, qz);
+      return;
+    }
+  }
+
+  ws.innerHTML = `
+    <form class="panel" id="quizGenForm">
+      <div class="panel-head">
+        <h3>Tạo Quiz mới cho lớp ${esc(cls.name)}</h3>
+      </div>
+
+      <div class="quiz-dropzone" id="quizDropZone">
+        <input type="file" id="quizFileInput" class="hidden" accept=".txt,.md,.csv,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp">
+        <strong id="quizDropLabel">Kéo thả file đề bài vào đây hoặc bấm để chọn từ thư mục</strong>
+        <span>Hỗ trợ .docx, .pdf, .txt, .md, hoặc ảnh chụp đề (.png, .jpg)</span>
+      </div>
+
+      <div class="quiz-gen-grid">
+        <label>Tên bộ đề / bài ôn tập
+          <input id="quizTitleInput" placeholder="VD: Ôn tập Chương 1 - ${esc(cls.name)}">
+        </label>
+        <label>Số câu Trắc nghiệm
+          <input id="quizMcqCount" type="number" min="1" max="15" value="5">
+        </label>
+        <label>Số câu Đúng/Sai
+          <input id="quizTfCount" type="number" min="0" max="10" value="4">
+        </label>
+        <label>Số câu Tự luận
+          <input id="quizEssayCount" type="number" min="0" max="6" value="2">
+        </label>
+      </div>
+
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;color:var(--ink-2);margin-top:10px">
+        Hoặc dán thêm nội dung đề bài / kiến thức cần ôn (tùy chọn)
+        <textarea id="quizRawText" rows="3" placeholder="Dán đề bài hoặc ghi chú kiến thức trọng tâm nếu không dùng file..."></textarea>
+      </label>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button type="submit" class="btn btn-primary" id="quizGenBtn">Tạo Quiz &amp; Trò chơi bằng AI</button>
+      </div>
+    </form>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Bộ đề riêng của lớp ${esc(cls.name)} (${state.quizzes.length})</h3>
+      </div>
+      ${
+        state.quizzes.length
+          ? `<div class="quiz-list-grid">
+              ${state.quizzes
+                .map(q => {
+                  const mcqLen = q.quiz?.mcq?.length || 0;
+                  const tfLen = q.quiz?.tf?.length || 0;
+                  const essayLen = q.quiz?.essay?.length || 0;
+                  return `
+                  <div class="quiz-card">
+                    <div>
+                      <h4>${esc(q.title)}</h4>
+                      <div class="quiz-card-meta">
+                        ${q.source_name ? `File: ${esc(q.source_name)} · ` : ""}
+                        ${mcqLen} Trắc nghiệm · ${tfLen} Đúng/Sai · ${essayLen} Tự luận
+                      </div>
+                    </div>
+                    <div class="quiz-card-actions">
+                      <button type="button" class="btn btn-sm btn-primary" data-play-quiz="${q.id}">Làm bài Quiz</button>
+                      <button type="button" class="btn btn-sm btn-soft" data-play-game="${q.id}">Trò chơi đầu giờ</button>
+                      <button type="button" class="btn btn-sm btn-danger-ghost" data-del-quiz="${q.id}">Xóa</button>
+                    </div>
+                  </div>`;
+                })
+                .join("")}
+            </div>`
+          : `<div class="empty-state">Lớp ${esc(cls.name)} chưa có bộ đề nào. Hãy kéo thả file đề ở trên để tạo Quiz ngay!</div>`
+      }
+    </div>
+  `;
+
+  selectedQuizFile = null;
+  const dz = $("#quizDropZone");
+  const fi = $("#quizFileInput");
+  dz.onclick = () => fi.click();
+  fi.onchange = () => {
+    if (fi.files?.[0]) {
+      selectedQuizFile = fi.files[0];
+      $("#quizDropLabel").textContent = `Đã chọn file: ${selectedQuizFile.name}`;
+    }
+  };
+  dz.ondragover = e => {
+    e.preventDefault();
+    dz.classList.add("dragover");
+  };
+  dz.ondragleave = () => dz.classList.remove("dragover");
+  dz.ondrop = e => {
+    e.preventDefault();
+    dz.classList.remove("dragover");
+    if (e.dataTransfer.files?.[0]) {
+      selectedQuizFile = e.dataTransfer.files[0];
+      $("#quizDropLabel").textContent = `Đã chọn file: ${selectedQuizFile.name}`;
+    }
+  };
+
+  $("#quizGenForm").onsubmit = async e => {
+    e.preventDefault();
+    const rawText = $("#quizRawText").value.trim();
+    if (!selectedQuizFile && !rawText) {
+      toast("Vui lòng kéo thả file đề hoặc dán nội dung đề bài.", "warn");
+      return;
+    }
+    const fd = new FormData();
+    fd.append("class_id", String(cls.id));
+    fd.append("title", $("#quizTitleInput").value.trim());
+    fd.append("raw_text", rawText);
+    fd.append("mcq_count", $("#quizMcqCount").value || "5");
+    fd.append("tf_count", $("#quizTfCount").value || "4");
+    fd.append("essay_count", $("#quizEssayCount").value || "2");
+    if (selectedQuizFile) fd.append("file", selectedQuizFile);
+
+    const btn = $("#quizGenBtn");
+    btn.disabled = true;
+    btn.textContent = "AI đang đọc đề & tạo Quiz...";
+    try {
+      const r = await fetch((typeof API_BASE !== "undefined" ? API_BASE : "") + "/api/quizzes/generate", {
+        method: "POST",
+        body: fd,
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        throw new Error(err.detail || "Không tạo được Quiz");
+      }
+      const created = await r.json();
+      toast("Đã tạo bộ Quiz & Trò chơi cho lớp " + cls.name + "!");
+      state.quizzes.unshift(created);
+      state.activeQuizId = created.id;
+      state.quizMode = "play";
+      renderQuizWorkspace(cls);
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Tạo Quiz & Trò chơi bằng AI";
+    }
+  };
+
+  ws.querySelectorAll("[data-play-quiz]").forEach(b => {
+    b.onclick = () => {
+      state.activeQuizId = Number(b.dataset.playQuiz);
+      state.quizMode = "play";
+      renderQuizWorkspace(cls);
+    };
+  });
+  ws.querySelectorAll("[data-play-game]").forEach(b => {
+    b.onclick = () => {
+      state.activeQuizId = Number(b.dataset.playGame);
+      state.quizMode = "game";
+      renderQuizWorkspace(cls);
+    };
+  });
+  ws.querySelectorAll("[data-del-quiz]").forEach(b => {
+    b.onclick = async () => {
+      if (confirm("Xóa bộ đề Quiz này?")) {
+        await api(`/api/quizzes/${b.dataset.delQuiz}`, { method: "DELETE" });
+        state.quizzes = state.quizzes.filter(x => x.id !== Number(b.dataset.delQuiz));
+        toast("Đã xóa bộ đề.");
+        renderQuizWorkspace(cls);
+      }
+    };
+  });
+}
+
+function renderQuizPlayer(ws, cls, qz) {
+  const mcq = qz.quiz?.mcq || [];
+  const tf = qz.quiz?.tf || [];
+  const essay = qz.quiz?.essay || [];
+  const letters = ["A", "B", "C", "D"];
+
+  ws.innerHTML = `
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 style="margin:0">${esc(qz.title)}</h2>
+          <span style="font-size:13px;color:var(--muted)">Lớp: ${esc(cls.name)} · ${mcq.length} Trắc nghiệm · ${tf.length} Đúng/Sai · ${essay.length} Tự luận</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm btn-soft" id="switchToGameBtn">Chơi ôn tập đầu giờ</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="downloadQuizHtmlBtn">Tải file Quiz HTML</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="backToQuizListBtn">← Quay lại kho đề</button>
+        </div>
+      </div>
+
+      <div id="quizScoreBanner" class="map-stats hidden"></div>
+
+      ${
+        mcq.length
+          ? `<div class="quiz-section-title">Phần 1: Trắc nghiệm (${mcq.length} câu)</div>
+             ${mcq
+               .map(
+                 (item, i) => `
+               <div class="quiz-q-box" data-mcq="${i}">
+                 <div class="quiz-q-text">Câu ${i + 1}: ${esc(item.q)}</div>
+                 <div class="quiz-options">
+                   ${(item.options || [])
+                     .map(
+                       (opt, oi) => `
+                     <button type="button" class="quiz-opt-btn" data-mcq-pick="${i}" data-opt="${oi}">
+                       <strong>${letters[oi] || oi + 1}.</strong> ${esc(opt)}
+                     </button>`
+                     )
+                     .join("")}
+                 </div>
+                 <div class="quiz-explain hidden" data-mcq-exp="${i}">${esc(item.explain || "")}</div>
+               </div>`
+               )
+               .join("")}`
+          : ""
+      }
+
+      ${
+        tf.length
+          ? `<div class="quiz-section-title">Phần 2: Đúng / Sai (${tf.length} câu)</div>
+             ${tf
+               .map(
+                 (item, i) => `
+               <div class="quiz-q-box" data-tf="${i}">
+                 <div class="quiz-q-text">Câu ${i + 1}: ${esc(item.q)}</div>
+                 <div class="quiz-options">
+                   <button type="button" class="quiz-opt-btn" data-tf-pick="${i}" data-val="true">✓ Đúng</button>
+                   <button type="button" class="quiz-opt-btn" data-tf-pick="${i}" data-val="false">✕ Sai</button>
+                 </div>
+                 <div class="quiz-explain hidden" data-tf-exp="${i}">${esc(item.explain || "")}</div>
+               </div>`
+               )
+               .join("")}`
+          : ""
+      }
+
+      ${
+        essay.length
+          ? `<div class="quiz-section-title">Phần 3: Tự luận (${essay.length} câu)</div>
+             ${essay
+               .map(
+                 (item, i) => `
+               <div class="quiz-q-box">
+                 <div class="quiz-q-text">Câu ${i + 1}: ${esc(item.q)}</div>
+                 <textarea rows="3" placeholder="Học sinh nhập bài làm tự luận vào đây..."></textarea>
+                 <div class="quiz-explain hidden" data-essay-ans="${i}">
+                   <strong>Gợi ý đáp án:</strong> ${esc(item.sample_answer || "")}
+                 </div>
+               </div>`
+               )
+               .join("")}`
+          : ""
+      }
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
+        <button type="button" class="btn btn-primary" id="gradeQuizBtn">Chấm điểm &amp; Xem đáp án</button>
+      </div>
+    </div>
+  `;
+
+  const mcqAnswers = {};
+  const tfAnswers = {};
+
+  $("#backToQuizListBtn").onclick = () => {
+    state.quizMode = "list";
+    renderQuizWorkspace(cls);
+  };
+  $("#switchToGameBtn").onclick = () => {
+    state.quizMode = "game";
+    renderQuizWorkspace(cls);
+  };
+
+  ws.querySelectorAll("[data-mcq-pick]").forEach(btn => {
+    btn.onclick = () => {
+      const qi = Number(btn.dataset.mcqPick);
+      mcqAnswers[qi] = Number(btn.dataset.opt);
+      ws.querySelectorAll(`[data-mcq-pick="${qi}"]`).forEach(b => b.classList.toggle("selected", b === btn));
+    };
+  });
+
+  ws.querySelectorAll("[data-tf-pick]").forEach(btn => {
+    btn.onclick = () => {
+      const qi = Number(btn.dataset.tfPick);
+      tfAnswers[qi] = btn.dataset.val === "true";
+      ws.querySelectorAll(`[data-tf-pick="${qi}"]`).forEach(b => b.classList.toggle("selected", b === btn));
+    };
+  });
+
+  $("#gradeQuizBtn").onclick = () => {
+    let correct = 0;
+    const totalAuto = mcq.length + tf.length;
+
+    mcq.forEach((item, i) => {
+      const picked = mcqAnswers[i];
+      const ans = Number(item.answer);
+      if (picked === ans) correct++;
+      ws.querySelectorAll(`[data-mcq-pick="${i}"]`).forEach(b => {
+        const oi = Number(b.dataset.opt);
+        b.classList.remove("selected");
+        if (oi === ans) b.classList.add("correct");
+        else if (oi === picked && picked !== ans) b.classList.add("wrong");
+      });
+      ws.querySelector(`[data-mcq-exp="${i}"]`)?.classList.remove("hidden");
+    });
+
+    tf.forEach((item, i) => {
+      const picked = tfAnswers[i];
+      const ans = Boolean(item.answer);
+      if (picked === ans) correct++;
+      ws.querySelectorAll(`[data-tf-pick="${i}"]`).forEach(b => {
+        const v = b.dataset.val === "true";
+        b.classList.remove("selected");
+        if (v === ans) b.classList.add("correct");
+        else if (v === picked && picked !== ans) b.classList.add("wrong");
+      });
+      ws.querySelector(`[data-tf-exp="${i}"]`)?.classList.remove("hidden");
+    });
+
+    essay.forEach((_, i) => {
+      ws.querySelector(`[data-essay-ans="${i}"]`)?.classList.remove("hidden");
+    });
+
+    const banner = $("#quizScoreBanner");
+    banner.classList.remove("hidden");
+    banner.innerHTML = `<span>Kết quả trắc nghiệm &amp; Đúng/Sai: <strong>${correct}/${totalAuto} câu đúng</strong></span><span>Phần tự luận đã hiện gợi ý chấm bên dưới.</span>`;
+    banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+
+  $("#downloadQuizHtmlBtn").onclick = () => {
+    const htmlDoc = `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(qz.title)}</title><style>body{font-family:"Segoe UI",Arial,sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#0f172a;line-height:1.6}h1{color:#0f766e}h2{border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-top:24px}.q{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:12px}ul{margin:6px 0 0;padding-left:20px}</style></head><body><h1>${esc(qz.title)}</h1><p><strong>Lớp:</strong> ${esc(cls.name)}</p>${mcq.length ? `<h2>Phần 1: Trắc nghiệm</h2>${mcq.map((m, i) => `<div class="q"><strong>Câu ${i + 1}:</strong> ${esc(m.q)}<ul>${(m.options || []).map((o, oi) => `<li>${letters[oi]}. ${esc(o)}</li>`).join("")}</ul></div>`).join("")}` : ""}${tf.length ? `<h2>Phần 2: Đúng / Sai</h2>${tf.map((t, i) => `<div class="q"><strong>Câu ${i + 1}:</strong> ${esc(t.q)} (Đúng / Sai)</div>`).join("")}` : ""}${essay.length ? `<h2>Phần 3: Tự luận</h2>${essay.map((e, i) => `<div class="q"><strong>Câu ${i + 1}:</strong> ${esc(e.q)}</div>`).join("")}` : ""}</body></html>`;
+    const blob = new Blob([htmlDoc], { type: "text/html;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `Quiz-${qz.title.replace(/[^a-zA-Z0-9_-]+/g, "-")}.html`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast("Đã tải file Quiz HTML!");
+  };
+}
+
+function renderWarmupGame(ws, cls, qz) {
+  stopWarmupGameTimer();
+  const questions = [
+    ...(qz.quiz?.mcq || []).map(m => ({
+      q: m.q,
+      options: m.options || [],
+      answer: Number(m.answer),
+      explain: m.explain || "",
+    })),
+    ...(qz.quiz?.tf || []).map(t => ({
+      q: `[Đúng/Sai] ${t.q}`,
+      options: ["Đúng", "Sai"],
+      answer: t.answer ? 0 : 1,
+      explain: t.explain || "",
+    })),
+  ];
+
+  if (!questions.length) {
+    ws.innerHTML = `<div class="panel empty-state">Bộ đề này chưa có câu Trắc nghiệm hoặc Đúng/Sai để chơi trò chơi. <button type="button" class="btn btn-sm btn-ghost" id="backFromEmptyGame">Quay lại</button></div>`;
+    $("#backFromEmptyGame").onclick = () => {
+      state.quizMode = "list";
+      renderQuizWorkspace(cls);
+    };
+    return;
+  }
+
+  let idx = 0;
+  let score = 0;
+  let streak = 0;
+  let correctCount = 0;
+  let timeLeft = 20;
+  let locked = false;
+
+  function drawQuestion() {
+    stopWarmupGameTimer();
+    if (idx >= questions.length) {
+      ws.innerHTML = `
+        <div class="game-stage" style="text-align:center">
+          <h2 style="margin:0 0 8px">Hoàn thành khởi động đầu giờ!</h2>
+          <p style="opacity:0.9;margin:0 0 18px">Lớp ${esc(cls.name)} · Bộ đề: ${esc(qz.title)}</p>
+          <div style="display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin-bottom:20px">
+            <span class="game-pill">Điểm tổng: ${score}</span>
+            <span class="game-pill">Trả lời đúng: ${correctCount}/${questions.length} câu</span>
+          </div>
+          <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
+            <button type="button" class="btn btn-ghost" id="replayGameBtn" style="background:#fff;color:var(--primary-dark)">Chơi lại</button>
+            <button type="button" class="btn btn-ghost" id="exitGameBtn" style="background:rgba(255,255,255,0.2);color:#fff;border-color:rgba(255,255,255,0.4)">← Quay lại kho đề</button>
+          </div>
+        </div>`;
+      $("#replayGameBtn").onclick = () => renderWarmupGame(ws, cls, qz);
+      $("#exitGameBtn").onclick = () => {
+        state.quizMode = "list";
+        renderQuizWorkspace(cls);
+      };
+      return;
+    }
+
+    const cur = questions[idx];
+    timeLeft = 20;
+    locked = false;
+    const pct = Math.round((idx / questions.length) * 100);
+
+    ws.innerHTML = `
+      <div class="game-stage">
+        <div class="game-hud">
+          <span class="game-pill">Câu ${idx + 1}/${questions.length}</span>
+          <span class="game-pill">Điểm: ${score}</span>
+          <span class="game-pill">Chuỗi đúng: x${streak}</span>
+          <span class="game-pill" id="gameTimerPill">⏱ ${timeLeft}s</span>
+          <button type="button" class="btn btn-sm btn-ghost" id="quitGameBtn" style="background:rgba(255,255,255,0.18);color:#fff;border-color:transparent">Thoát</button>
+        </div>
+        <div class="game-progress"><div class="game-progress-bar" style="width:${pct}%"></div></div>
+        <div class="game-card">
+          <div class="game-q">${esc(cur.q)}</div>
+          <div class="game-opts">
+            ${cur.options.map((o, oi) => `<button type="button" class="game-opt" data-gopt="${oi}">${esc(o)}</button>`).join("")}
+          </div>
+          <div id="gameFeedback" class="quiz-explain hidden" style="margin-top:12px"></div>
+        </div>
+      </div>
+    `;
+
+    $("#quitGameBtn").onclick = () => {
+      stopWarmupGameTimer();
+      state.quizMode = "list";
+      renderQuizWorkspace(cls);
+    };
+
+    const handlePick = pickedIdx => {
+      if (locked) return;
+      locked = true;
+      stopWarmupGameTimer();
+
+      const isRight = pickedIdx === cur.answer;
+      if (isRight) {
+        streak++;
+        correctCount++;
+        score += 100 + streak * 20;
+      } else {
+        streak = 0;
+      }
+
+      ws.querySelectorAll("[data-gopt]").forEach(b => {
+        const oi = Number(b.dataset.gopt);
+        if (oi === cur.answer) b.classList.add("correct");
+        else if (oi === pickedIdx && !isRight) b.classList.add("wrong");
+      });
+
+      const fb = $("#gameFeedback");
+      fb.classList.remove("hidden");
+      fb.innerHTML = `<strong>${isRight ? "Chính xác! +" + (100 + streak * 20) + " điểm" : pickedIdx === -1 ? "Hết giờ!" : "Chưa đúng rồi!"}</strong> ${esc(cur.explain)} <div style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary" id="nextGameQBtn">${idx + 1 < questions.length ? "Câu tiếp theo →" : "Xem tổng kết"}</button></div>`;
+      $("#nextGameQBtn").onclick = () => {
+        idx++;
+        drawQuestion();
+      };
+    };
+
+    ws.querySelectorAll("[data-gopt]").forEach(b => {
+      b.onclick = () => handlePick(Number(b.dataset.gopt));
+    });
+
+    gameTimerId = setInterval(() => {
+      timeLeft--;
+      const tp = $("#gameTimerPill");
+      if (tp) tp.textContent = `⏱ ${timeLeft}s`;
+      if (timeLeft <= 0) handlePick(-1);
+    }, 1000);
+  }
+
+  drawQuestion();
 }
 
 loadAll();

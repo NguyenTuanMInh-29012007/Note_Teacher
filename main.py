@@ -1,9 +1,14 @@
+import base64
 import calendar
+import io
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -12,7 +17,7 @@ from typing import List, Optional
 import certifi
 import pymysql
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -936,6 +941,195 @@ def get_route(
         "coordinates": coords,
         "steps": steps[:20],
     }
+
+
+# ---------- Class Quizzes & Warm-up Game ----------
+def _extract_upload_content(filename: str, raw_bytes: bytes):
+    ext = Path(filename or "").suffix.lower()
+    if ext in (".txt", ".md", ".csv", ".json"):
+        return {"text": raw_bytes.decode("utf-8", errors="ignore"), "inline": None}
+    if ext == ".docx":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                xml_bytes = zf.read("word/document.xml")
+            root = ET.fromstring(xml_bytes)
+            texts = [el.text for el in root.iter() if el.tag.endswith("}t") and el.text]
+            return {"text": " ".join(texts), "inline": None}
+        except Exception as e:
+            raise HTTPException(400, f"Không đọc được file .docx: {e}")
+    mime_map = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    }
+    if ext in mime_map:
+        return {
+            "text": "",
+            "inline": {"mime_type": mime_map[ext], "data": base64.b64encode(raw_bytes).decode("ascii")},
+        }
+    raise HTTPException(400, "Định dạng file chưa hỗ trợ. Hãy dùng .txt, .md, .docx, .pdf hoặc ảnh (.png, .jpg).")
+
+
+def _call_gemini_parts(parts: list, temperature: float = 0.4, max_tokens: int = 3000) -> str:
+    api_key = _get_gemini_key()
+    if not api_key:
+        raise HTTPException(500, "Chưa cấu hình GEMINI_API_KEY")
+
+    models_to_try = ["gemini-flash-lite-latest", "gemini-flash-latest", "gemma-4-26b-a4b-it"]
+    last_err = "Không kết nối được AI"
+    for model_name in models_to_try:
+        if model_name.startswith("gemma") and any("inline_data" in p for p in parts):
+            continue
+        payload = {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
+        }
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=40) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            cands = data.get("candidates") or []
+            if cands:
+                out_parts = cands[0].get("content", {}).get("parts") or []
+                txt = "".join(p.get("text", "") for p in out_parts).strip()
+                if txt:
+                    return txt
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="ignore")
+            last_err = f"Lỗi Gemini API ({e.code}): {err_body[:200]}"
+            if e.code in (429, 500, 502, 503, 504, 404):
+                continue
+            raise HTTPException(502, last_err)
+        except Exception as e:
+            last_err = f"Không kết nối được Gemini API: {e}"
+            continue
+    raise HTTPException(502, last_err)
+
+
+@app.get("/api/quizzes")
+def list_quizzes(class_id: int):
+    with db() as c:
+        rows = c.execute(
+            "SELECT id, class_id, title, source_name, quiz_json, created_at FROM quizzes WHERE class_id=%s ORDER BY id DESC",
+            (class_id,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["quiz"] = json.loads(d.pop("quiz_json"))
+        except Exception:
+            d["quiz"] = {"mcq": [], "tf": [], "essay": []}
+        if d.get("created_at"):
+            d["created_at"] = str(d["created_at"])
+        out.append(d)
+    return out
+
+
+@app.post("/api/quizzes/generate", status_code=201)
+async def generate_quiz(
+    class_id: int = Form(...),
+    title: str = Form(""),
+    raw_text: str = Form(""),
+    mcq_count: int = Form(5),
+    tf_count: int = Form(4),
+    essay_count: int = Form(2),
+    file: Optional[UploadFile] = File(None),
+):
+    with db() as c:
+        cls = c.execute("SELECT id, name, subject FROM classes WHERE id=%s", (class_id,)).fetchone()
+        if not cls:
+            raise HTTPException(404, "Lớp học không tồn tại")
+
+    source_name = ""
+    extracted_text = raw_text.strip()
+    inline_part = None
+
+    if file and file.filename:
+        source_name = file.filename
+        raw_bytes = await file.read()
+        if len(raw_bytes) > 8 * 1024 * 1024:
+            raise HTTPException(400, "File quá lớn (tối đa 8MB)")
+        parsed = _extract_upload_content(file.filename, raw_bytes)
+        if parsed["text"]:
+            extracted_text = (extracted_text + "\n\n" + parsed["text"]).strip()
+        inline_part = parsed["inline"]
+
+    if not extracted_text and not inline_part:
+        raise HTTPException(400, "Vui lòng kéo thả file đề bài hoặc dán nội dung đề.")
+
+    quiz_title = title.strip() or (Path(source_name).stem if source_name else f"Bộ đề {cls['name']}")
+    mcq_n = max(1, min(15, mcq_count))
+    tf_n = max(0, min(10, tf_count))
+    essay_n = max(0, min(6, essay_count))
+
+    prompt = (
+        f"Bạn là trợ lý giáo viên/gia sư cho lớp '{cls['name']}' (môn: {cls['subject'] or 'Tổng hợp'}). "
+        "Dựa vào nội dung đề bài / tài liệu được cung cấp, hãy tạo một bộ bài tập Quiz ôn tập bằng tiếng Việt gồm 3 phần.\n"
+        "CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ (không markdown, không ```json, không lời giải thích ngoài JSON) theo cấu trúc sau:\n"
+        "{\n"
+        '  "mcq": [\n'
+        '    {"q": "Câu hỏi trắc nghiệm?", "options": ["Đáp án A", "Đáp án B", "Đáp án C", "Đáp án D"], "answer": 0, "explain": "Giải thích ngắn gọn"}\n'
+        "  ],\n"
+        '  "tf": [\n'
+        '    {"q": "Nhận định đúng hoặc sai?", "answer": true, "explain": "Giải thích ngắn gọn"}\n'
+        "  ],\n"
+        '  "essay": [\n'
+        '    {"q": "Câu hỏi tự luận?", "sample_answer": "Hướng dẫn giải / đáp án gợi ý chi tiết"}\n'
+        "  ]\n"
+        "}\n"
+        f"Số lượng yêu cầu: {mcq_n} câu trắc nghiệm (mcq, answer là chỉ số 0..3), {tf_n} câu đúng/sai (tf, answer là true/false), {essay_n} câu tự luận (essay).\n"
+    )
+    if extracted_text:
+        prompt += f"\nNỘI DUNG ĐỀ BÀI:\n{extracted_text[:18000]}"
+
+    parts = [{"text": prompt}]
+    if inline_part:
+        parts.append({"inline_data": inline_part})
+
+    ai_raw = _call_gemini_parts(parts, temperature=0.35, max_tokens=3200)
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", ai_raw.strip(), flags=re.IGNORECASE | re.DOTALL)
+    m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+    if not m:
+        raise HTTPException(502, "AI trả về định dạng chưa hợp lệ, vui lòng thử tạo lại.")
+    try:
+        quiz_obj = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        raise HTTPException(502, "Không phân tích được JSON bộ đề từ AI, vui lòng thử lại.")
+
+    normalized = {
+        "mcq": quiz_obj.get("mcq") if isinstance(quiz_obj.get("mcq"), list) else [],
+        "tf": quiz_obj.get("tf") if isinstance(quiz_obj.get("tf"), list) else [],
+        "essay": quiz_obj.get("essay") if isinstance(quiz_obj.get("essay"), list) else [],
+    }
+
+    with db() as c:
+        cur = c.execute(
+            "INSERT INTO quizzes(class_id, title, source_name, source_text, quiz_json) VALUES(%s,%s,%s,%s,%s)",
+            (class_id, quiz_title, source_name, extracted_text[:50000], json.dumps(normalized, ensure_ascii=False)),
+        )
+        qid = cur.lastrowid
+
+    return {
+        "id": qid,
+        "class_id": class_id,
+        "title": quiz_title,
+        "source_name": source_name,
+        "quiz": normalized,
+    }
+
+
+@app.delete("/api/quizzes/{quiz_id}", status_code=204)
+def delete_quiz(quiz_id: int):
+    with db() as c:
+        c.execute("DELETE FROM quizzes WHERE id=%s", (quiz_id,))
 
 
 app.mount("/", StaticFiles(directory=BASE / "static", html=True), name="static")

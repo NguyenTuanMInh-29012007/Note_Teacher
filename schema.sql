@@ -76,3 +76,16 @@ CREATE TABLE IF NOT EXISTS payments (
   CONSTRAINT fk_payments_class
     FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS quizzes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  class_id INT NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  source_name VARCHAR(200) DEFAULT '',
+  source_text LONGTEXT,
+  quiz_json LONGTEXT NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_quizzes_class (class_id),
+  CONSTRAINT fk_quizzes_class
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
