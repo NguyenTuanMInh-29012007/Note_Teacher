@@ -81,7 +81,7 @@ def db():
                 charset="utf8mb4",
                 cursorclass=pymysql.cursors.DictCursor,
                 autocommit=False,
-                connect_timeout=5,
+                connect_timeout=15,
                 **ssl_opts,
             )
             break
@@ -275,6 +275,17 @@ def health():
     with db() as c:
         c.execute("SELECT 1")
     return {"ok": True, "database": MYSQL_DATABASE}
+
+
+@app.get("/api/bootstrap")
+def bootstrap(month: str = ""):
+    """Trả về toàn bộ dữ liệu khởi tạo (summary, students, sessions, notifications) trong 1 request."""
+    return {
+        "classes": summary(month),
+        "students": list_students(),
+        "sessions": list_sessions(None, month),
+        "notifications": list_notifications(),
+    }
 
 
 # ---------- Students CRUD ----------

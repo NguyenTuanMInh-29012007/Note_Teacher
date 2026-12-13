@@ -82,16 +82,11 @@ async function api(url, opt = {}) {
 
 async function loadAll() {
   const m = monthVal();
-  const [classes, students, monthSessions, notifs] = await Promise.all([
-    api(`/api/summary?month=${m}`),
-    api("/api/students"),
-    api(`/api/sessions?month=${m}`),
-    api("/api/notifications"),
-  ]);
-  state.classes = classes;
-  state.students = students;
-  state.monthSessions = monthSessions;
-  state.notifications = notifs;
+  const data = await api(`/api/bootstrap?month=${m}`);
+  state.classes = data.classes || [];
+  state.students = data.students || [];
+  state.monthSessions = data.sessions || [];
+  state.notifications = data.notifications || { reminders: [], notifications: [] };
 
   if (!state.classes.some(c => c.id === state.selectedClassId)) {
     state.selectedClassId = state.classes[0]?.id ?? null;
