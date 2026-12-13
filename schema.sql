@@ -81,11 +81,31 @@ CREATE TABLE IF NOT EXISTS quizzes (
   id INT AUTO_INCREMENT PRIMARY KEY,
   class_id INT NOT NULL,
   title VARCHAR(200) NOT NULL,
-  source_name VARCHAR(200) DEFAULT '',
+  mode VARCHAR(20) DEFAULT 'exam',
+  time_limit_min INT DEFAULT 45,
+  source_name VARCHAR(255) DEFAULT '',
   source_text LONGTEXT,
   quiz_json LONGTEXT NOT NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_quizzes_class (class_id),
   CONSTRAINT fk_quizzes_class
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS quiz_attempts (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  quiz_id INT NOT NULL,
+  class_id INT NOT NULL,
+  quiz_title VARCHAR(200) NOT NULL,
+  mode VARCHAR(20) DEFAULT 'exam',
+  correct_count INT DEFAULT 0,
+  total_count INT DEFAULT 0,
+  score_text VARCHAR(60) DEFAULT '',
+  duration_sec INT DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_attempts_class (class_id),
+  CONSTRAINT fk_attempts_quiz
+    FOREIGN KEY (quiz_id) REFERENCES quizzes(id) ON DELETE CASCADE,
+  CONSTRAINT fk_attempts_class
     FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

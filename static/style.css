@@ -1163,6 +1163,93 @@ dialog.modal-map {
 .quiz-dropzone strong { display: block; font-size: 15px; color: var(--primary-dark); margin-bottom: 4px; }
 .quiz-dropzone span { font-size: 12px; color: var(--muted); }
 
+.file-chips-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--primary-border);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+.file-chip-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.file-chip-rm {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 800;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+}
+.file-chip-rm:hover { color: var(--danger); }
+
+.mode-switch-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-top: 12px;
+}
+.mode-option {
+  border: 2px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 12px;
+  padding: 11px 13px;
+  text-align: left;
+  transition: border-color var(--transition), background var(--transition);
+}
+.mode-option strong { display: block; font-size: 13.5px; color: var(--ink); }
+.mode-option span { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.mode-option.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.mode-option.active strong { color: var(--primary-dark); }
+
+.exam-timer-bar {
+  position: sticky;
+  top: 64px;
+  z-index: 30;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.exam-timer-clock {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
+}
+
 .quiz-gen-grid {
   display: grid;
   grid-template-columns: 2fr 1fr 1fr 1fr;

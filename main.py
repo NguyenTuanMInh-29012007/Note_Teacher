@@ -142,6 +142,13 @@ def init_db():
                     if not s or s.upper().startswith("CREATE DATABASE") or s.upper().startswith("USE "):
                         continue
                     cur.execute(s)
+                # Safe column migration for existing quizzes table
+                cur.execute("SHOW COLUMNS FROM quizzes LIKE 'mode'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE quizzes ADD COLUMN mode VARCHAR(20) DEFAULT 'exam' AFTER title")
+                cur.execute("SHOW COLUMNS FROM quizzes LIKE 'time_limit_min'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE quizzes ADD COLUMN time_limit_min INT DEFAULT 45 AFTER mode")
         finally:
             conn.close()
     except Exception as e:
@@ -1028,7 +1035,7 @@ def _call_gemini_parts(parts: list, temperature: float = 0.4, max_tokens: int = 
 def list_quizzes(class_id: int):
     with db() as c:
         rows = c.execute(
-            "SELECT id, class_id, title, source_name, quiz_json, created_at FROM quizzes WHERE class_id=%s ORDER BY id DESC",
+            "SELECT id, class_id, title, mode, time_limit_min, source_name, quiz_json, created_at FROM quizzes WHERE class_id=%s ORDER BY id DESC",
             (class_id,),
         ).fetchall()
     out = []
@@ -1048,10 +1055,14 @@ def list_quizzes(class_id: int):
 async def generate_quiz(
     class_id: int = Form(...),
     title: str = Form(""),
+    mode: str = Form("exam"),          # "exam" | "quiz"
+    scope: str = Form("custom"),       # "full" | "custom"
+    time_limit_min: int = Form(45),
     raw_text: str = Form(""),
-    mcq_count: int = Form(5),
+    mcq_count: int = Form(10),
     tf_count: int = Form(4),
-    essay_count: int = Form(2),
+    essay_count: int = Form(3),
+    files: List[UploadFile] = File(default=[]),
     file: Optional[UploadFile] = File(None),
 ):
     with db() as c:
@@ -1059,31 +1070,67 @@ async def generate_quiz(
         if not cls:
             raise HTTPException(404, "Lớp học không tồn tại")
 
-    source_name = ""
-    extracted_text = raw_text.strip()
-    inline_part = None
-
+    all_files = [f for f in (files or []) if f and f.filename]
     if file and file.filename:
-        source_name = file.filename
-        raw_bytes = await file.read()
-        if len(raw_bytes) > 8 * 1024 * 1024:
-            raise HTTPException(400, "File quá lớn (tối đa 8MB)")
-        parsed = _extract_upload_content(file.filename, raw_bytes)
-        if parsed["text"]:
-            extracted_text = (extracted_text + "\n\n" + parsed["text"]).strip()
-        inline_part = parsed["inline"]
+        all_files.append(file)
 
-    if not extracted_text and not inline_part:
+    source_names = []
+    extracted_text = raw_text.strip()
+    inline_parts = []
+
+    for f in all_files:
+        source_names.append(f.filename)
+        raw_bytes = await f.read()
+        if len(raw_bytes) > 8 * 1024 * 1024:
+            raise HTTPException(400, f"File {f.filename} quá lớn (tối đa 8MB)")
+        parsed = _extract_upload_content(f.filename, raw_bytes)
+        if parsed["text"]:
+            extracted_text = (extracted_text + f"\n\n--- FILE: {f.filename} ---\n" + parsed["text"]).strip()
+        if parsed["inline"]:
+            inline_parts.append(parsed["inline"])
+
+    if not extracted_text and not inline_parts:
         raise HTTPException(400, "Vui lòng kéo thả file đề bài hoặc dán nội dung đề.")
 
-    quiz_title = title.strip() or (Path(source_name).stem if source_name else f"Bộ đề {cls['name']}")
-    mcq_n = max(1, min(15, mcq_count))
-    tf_n = max(0, min(10, tf_count))
-    essay_n = max(0, min(6, essay_count))
+    source_name = ", ".join(source_names)
+    clean_mode = "quiz" if mode == "quiz" else "exam"
+    clean_scope = "full" if scope == "full" else "custom"
+    clean_time = max(0, min(180, time_limit_min))
+    quiz_title = title.strip() or (Path(source_names[0]).stem if source_names else f"Bộ đề {cls['name']}")
+
+    MAX_MCQ = 50
+    MAX_TF = 20
+    MAX_ESSAY = 15
+
+    mcq_n = max(0, min(MAX_MCQ, mcq_count))
+    tf_n = max(0, min(MAX_TF, tf_count))
+    essay_n = max(0, min(MAX_ESSAY, essay_count))
+
+    if clean_mode == "exam":
+        mode_desc = (
+            "Đây là ĐỀ KIỂM TRA / ĐỀ THI chính thức theo đúng form đề bài được cung cấp. "
+            "Hãy giữ đúng tinh thần, cấu trúc, số liệu và mức độ câu hỏi như đề gốc."
+        )
+    else:
+        mode_desc = (
+            "Đây là BỘ QUIZ TRÒ CHƠI ÔN TẬP (vừa học vừa chơi) dựa trên kiến thức từ tài liệu được cung cấp. "
+            "Hãy đặt câu hỏi ngắn gọn, sinh động, thú vị, dễ đọc nhanh trên màn hình để học sinh hứng thú ôn tập."
+        )
+
+    if clean_scope == "full":
+        count_desc = (
+            "CHẾ ĐỘ FULL THEO ĐỀ: Hãy trích xuất / tạo ĐẦY ĐỦ TẤT CẢ các câu hỏi có trong tài liệu/đề đã tải lên "
+            "(phân loại đúng vào 3 mảng mcq, tf, essay tương ứng; không bỏ sót câu nào trong đề, tối đa 40 câu)."
+        )
+    else:
+        count_desc = (
+            f"Số lượng yêu cầu: {mcq_n} câu trắc nghiệm (mcq, answer là chỉ số 0..3), "
+            f"{tf_n} câu đúng/sai (tf, answer là true/false), {essay_n} câu tự luận (essay)."
+        )
 
     prompt = (
         f"Bạn là trợ lý giáo viên/gia sư cho lớp '{cls['name']}' (môn: {cls['subject'] or 'Tổng hợp'}). "
-        "Dựa vào nội dung đề bài / tài liệu được cung cấp, hãy tạo một bộ bài tập Quiz ôn tập bằng tiếng Việt gồm 3 phần.\n"
+        f"{mode_desc}\n"
         "CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ (không markdown, không ```json, không lời giải thích ngoài JSON) theo cấu trúc sau:\n"
         "{\n"
         '  "mcq": [\n'
@@ -1096,16 +1143,16 @@ async def generate_quiz(
         '    {"q": "Câu hỏi tự luận?", "sample_answer": "Hướng dẫn giải / đáp án gợi ý chi tiết"}\n'
         "  ]\n"
         "}\n"
-        f"Số lượng yêu cầu: {mcq_n} câu trắc nghiệm (mcq, answer là chỉ số 0..3), {tf_n} câu đúng/sai (tf, answer là true/false), {essay_n} câu tự luận (essay).\n"
+        f"{count_desc}\n"
     )
     if extracted_text:
-        prompt += f"\nNỘI DUNG ĐỀ BÀI:\n{extracted_text[:18000]}"
+        prompt += f"\nNỘI DUNG TÀI LIỆU / ĐỀ BÀI:\n{extracted_text[:24000]}"
 
     parts = [{"text": prompt}]
-    if inline_part:
-        parts.append({"inline_data": inline_part})
+    for ip in inline_parts:
+        parts.append({"inline_data": ip})
 
-    ai_raw = _call_gemini_parts(parts, temperature=0.35, max_tokens=3200)
+    ai_raw = _call_gemini_parts(parts, temperature=0.35, max_tokens=6000)
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", ai_raw.strip(), flags=re.IGNORECASE | re.DOTALL)
     m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
     if not m:
@@ -1123,8 +1170,8 @@ async def generate_quiz(
 
     with db() as c:
         cur = c.execute(
-            "INSERT INTO quizzes(class_id, title, source_name, source_text, quiz_json) VALUES(%s,%s,%s,%s,%s)",
-            (class_id, quiz_title, source_name, extracted_text[:50000], json.dumps(normalized, ensure_ascii=False)),
+            "INSERT INTO quizzes(class_id, title, mode, time_limit_min, source_name, source_text, quiz_json) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+            (class_id, quiz_title, clean_mode, clean_time, source_name[:255], extracted_text[:50000], json.dumps(normalized, ensure_ascii=False)),
         )
         qid = cur.lastrowid
 
@@ -1132,6 +1179,8 @@ async def generate_quiz(
         "id": qid,
         "class_id": class_id,
         "title": quiz_title,
+        "mode": clean_mode,
+        "time_limit_min": clean_time,
         "source_name": source_name,
         "quiz": normalized,
     }
@@ -1141,6 +1190,52 @@ async def generate_quiz(
 def delete_quiz(quiz_id: int):
     with db() as c:
         c.execute("DELETE FROM quizzes WHERE id=%s", (quiz_id,))
+
+
+class AttemptIn(BaseModel):
+    quiz_id: int
+    class_id: int
+    quiz_title: str = Field(min_length=1, max_length=200)
+    mode: str = Field("exam", pattern=r"^(exam|game)$")
+    correct_count: int = Field(0, ge=0)
+    total_count: int = Field(0, ge=0)
+    score_text: str = ""
+    duration_sec: int = Field(0, ge=0)
+
+
+@app.get("/api/quiz-attempts")
+def list_quiz_attempts(class_id: int):
+    with db() as c:
+        rows = c.execute(
+            "SELECT * FROM quiz_attempts WHERE class_id=%s ORDER BY id DESC LIMIT 100",
+            (class_id,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        if d.get("created_at"):
+            d["created_at"] = str(d["created_at"])
+        out.append(d)
+    return out
+
+
+@app.post("/api/quiz-attempts", status_code=201)
+def create_quiz_attempt(body: AttemptIn):
+    with db() as c:
+        cur = c.execute(
+            """
+            INSERT INTO quiz_attempts(quiz_id, class_id, quiz_title, mode, correct_count, total_count, score_text, duration_sec)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+            """,
+            (body.quiz_id, body.class_id, body.quiz_title, body.mode, body.correct_count, body.total_count, body.score_text, body.duration_sec),
+        )
+        return {"id": cur.lastrowid}
+
+
+@app.delete("/api/quiz-attempts/{attempt_id}", status_code=204)
+def delete_quiz_attempt(attempt_id: int):
+    with db() as c:
+        c.execute("DELETE FROM quiz_attempts WHERE id=%s", (attempt_id,))
 
 
 app.mount("/", StaticFiles(directory=BASE / "static", html=True), name="static")
