@@ -1497,13 +1497,13 @@ function renderQuizWorkspace(cls) {
           <input id="quizTitleInput" placeholder="VD: Ôn tập Chương 1 - ${esc(cls.name)}">
         </label>
         <label>Số câu Trắc nghiệm
-          <input id="quizMcqCount" type="number" min="1" max="15" value="5">
+          <input id="quizMcqCount" type="number" min="1" max="50" value="5">
         </label>
         <label>Số câu Đúng/Sai
           <input id="quizTfCount" type="number" min="0" max="10" value="4">
         </label>
         <label>Số câu Tự luận
-          <input id="quizEssayCount" type="number" min="0" max="6" value="2">
+          <input id="quizEssayCount" type="number" min="0" max="10" value="2">
         </label>
       </div>
 
