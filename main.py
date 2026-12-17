@@ -999,7 +999,12 @@ def _extract_upload_content(filename: str, raw_bytes: bytes):
     raise HTTPException(400, "Định dạng file chưa hỗ trợ. Hãy dùng .txt, .md, .docx, .pdf hoặc ảnh (.png, .jpg).")
 
 
-def _call_gemini_parts(parts: list, temperature: float = 0.4, max_tokens: int = 3000) -> str:
+def _call_gemini_parts(
+    parts: list,
+    temperature: float = 0.4,
+    max_tokens: int = 3000,
+    json_mode: bool = False,
+) -> str:
     api_key = _get_gemini_key()
     if not api_key:
         raise HTTPException(500, "Chưa cấu hình GEMINI_API_KEY")
@@ -1009,9 +1014,12 @@ def _call_gemini_parts(parts: list, temperature: float = 0.4, max_tokens: int = 
     for model_name in models_to_try:
         if model_name.startswith("gemma") and any("inline_data" in p for p in parts):
             continue
+        gen_cfg = {"temperature": temperature, "maxOutputTokens": max_tokens}
+        if json_mode and not model_name.startswith("gemma"):
+            gen_cfg["responseMimeType"] = "application/json"
         payload = {
             "contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
+            "generationConfig": gen_cfg,
         }
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
         req = urllib.request.Request(
@@ -1020,7 +1028,7 @@ def _call_gemini_parts(parts: list, temperature: float = 0.4, max_tokens: int = 
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=40) as resp:
+            with urllib.request.urlopen(req, timeout=75) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             cands = data.get("candidates") or []
             if cands:
@@ -1208,7 +1216,7 @@ async def generate_quiz(
     for ip in inline_parts:
         parts.append({"inline_data": ip})
 
-    ai_raw = _call_gemini_parts(parts, temperature=0.35, max_tokens=6000)
+    ai_raw = _call_gemini_parts(parts, temperature=0.35, max_tokens=8192, json_mode=True)
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", ai_raw.strip(), flags=re.IGNORECASE | re.DOTALL)
     m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
     if not m:

@@ -1919,6 +1919,45 @@ function bindQuizGeneratorEvents(cls) {
     $("#quizCustomCountsWrap").classList.toggle("hidden", genScope !== "custom");
   });
 
+async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
+  if (!file.type || !file.type.startsWith("image/") || file.size <= 350 * 1024) {
+    return file;
+  }
+  return new Promise(resolve => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, width, height);
+      canvas.toBlob(
+        blob => {
+          if (!blob) { resolve(file); return; }
+          const outName = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+          resolve(new File([blob], outName, { type: "image/jpeg" }));
+        },
+        "image/jpeg",
+        quality
+      );
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+}
+
   $("#quizGenForm").onsubmit = async e => {
     e.preventDefault();
     const rawText = $("#quizRawText").value.trim();
@@ -1926,32 +1965,40 @@ function bindQuizGeneratorEvents(cls) {
       toast("Vui lòng kéo thả file, chọn lại file cũ, chụp ảnh hoặc dán nội dung đề.", "warn");
       return;
     }
-    const fd = new FormData();
-    fd.append("class_id", String(cls.id));
-    fd.append("subject", state.quizSubject);
-    fd.append("title", $("#quizTitleInput").value.trim());
-    fd.append("mode", genMode);
-    fd.append("scope", genScope);
-    fd.append("time_limit_min", genMode === "exam" ? ($("#quizTimeLimit").value || "45") : "0");
-    fd.append("custom_prompt", $("#quizCustomPrompt").value.trim());
-    fd.append("raw_text", rawText);
-    if (reuseQuizId) fd.append("reuse_quiz_id", String(reuseQuizId));
-    fd.append("mcq_count", $("#quizMcqCount").value || "10");
-    fd.append("tf_count", $("#quizTfCount").value || "4");
-    fd.append("essay_count", $("#quizEssayCount").value || "2");
-    selectedQuizFiles.forEach(f => fd.append("files", f));
 
     const btn = $("#quizGenBtn");
     btn.disabled = true;
-    btn.textContent = "AI đang phân tích & tạo...";
+    btn.textContent = "Đang tối ưu ảnh & gửi AI...";
+
     try {
+      const fd = new FormData();
+      fd.append("class_id", String(cls.id));
+      fd.append("subject", state.quizSubject);
+      fd.append("title", $("#quizTitleInput").value.trim());
+      fd.append("mode", genMode);
+      fd.append("scope", genScope);
+      fd.append("time_limit_min", genMode === "exam" ? ($("#quizTimeLimit").value || "45") : "0");
+      fd.append("custom_prompt", $("#quizCustomPrompt").value.trim());
+      fd.append("raw_text", rawText);
+      if (reuseQuizId) fd.append("reuse_quiz_id", String(reuseQuizId));
+      fd.append("mcq_count", $("#quizMcqCount").value || "10");
+      fd.append("tf_count", $("#quizTfCount").value || "4");
+      fd.append("essay_count", $("#quizEssayCount").value || "2");
+
+      for (const f of selectedQuizFiles) {
+        const readyFile = await compressImageFile(f);
+        fd.append("files", readyFile);
+      }
+
+      btn.textContent = "AI đang đọc ảnh & tạo bộ đề...";
       const r = await fetch((typeof API_BASE !== "undefined" ? API_BASE : "") + "/api/quizzes/generate", {
         method: "POST",
         body: fd,
       });
       if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
-        throw new Error(err.detail || "Không tạo được bộ đề");
+        const err = await r.json().catch(() => null);
+        const msg = err?.detail || `Lỗi máy chủ (${r.status}). Nếu bạn gửi quá nhiều ảnh nặng, hãy thử chia làm 2 lần.`;
+        throw new Error(msg);
       }
       const created = await r.json();
       selectedQuizFiles = [];
