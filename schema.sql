@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS payments (
 CREATE TABLE IF NOT EXISTS quizzes (
   id INT AUTO_INCREMENT PRIMARY KEY,
   class_id INT NOT NULL,
+  subject VARCHAR(80) DEFAULT 'Chung',
   title VARCHAR(200) NOT NULL,
   mode VARCHAR(20) DEFAULT 'exam',
   time_limit_min INT DEFAULT 45,
@@ -96,12 +97,14 @@ CREATE TABLE IF NOT EXISTS quiz_attempts (
   id INT AUTO_INCREMENT PRIMARY KEY,
   quiz_id INT NOT NULL,
   class_id INT NOT NULL,
+  subject VARCHAR(80) DEFAULT 'Chung',
   quiz_title VARCHAR(200) NOT NULL,
   mode VARCHAR(20) DEFAULT 'exam',
   correct_count INT DEFAULT 0,
   total_count INT DEFAULT 0,
   score_text VARCHAR(60) DEFAULT '',
   duration_sec INT DEFAULT 0,
+  analysis_json LONGTEXT,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_attempts_class (class_id),
   CONSTRAINT fk_attempts_quiz

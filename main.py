@@ -142,13 +142,22 @@ def init_db():
                     if not s or s.upper().startswith("CREATE DATABASE") or s.upper().startswith("USE "):
                         continue
                     cur.execute(s)
-                # Safe column migration for existing quizzes table
+                # Safe column migration for existing quizzes and quiz_attempts tables
+                cur.execute("SHOW COLUMNS FROM quizzes LIKE 'subject'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE quizzes ADD COLUMN subject VARCHAR(80) DEFAULT 'Chung' AFTER class_id")
                 cur.execute("SHOW COLUMNS FROM quizzes LIKE 'mode'")
                 if not cur.fetchone():
                     cur.execute("ALTER TABLE quizzes ADD COLUMN mode VARCHAR(20) DEFAULT 'exam' AFTER title")
                 cur.execute("SHOW COLUMNS FROM quizzes LIKE 'time_limit_min'")
                 if not cur.fetchone():
                     cur.execute("ALTER TABLE quizzes ADD COLUMN time_limit_min INT DEFAULT 45 AFTER mode")
+                cur.execute("SHOW COLUMNS FROM quiz_attempts LIKE 'subject'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE quiz_attempts ADD COLUMN subject VARCHAR(80) DEFAULT 'Chung' AFTER class_id")
+                cur.execute("SHOW COLUMNS FROM quiz_attempts LIKE 'analysis_json'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE quiz_attempts ADD COLUMN analysis_json LONGTEXT AFTER duration_sec")
         finally:
             conn.close()
     except Exception as e:
@@ -1032,12 +1041,18 @@ def _call_gemini_parts(parts: list, temperature: float = 0.4, max_tokens: int = 
 
 
 @app.get("/api/quizzes")
-def list_quizzes(class_id: int):
+def list_quizzes(class_id: int, subject: str = ""):
     with db() as c:
-        rows = c.execute(
-            "SELECT id, class_id, title, mode, time_limit_min, source_name, quiz_json, created_at FROM quizzes WHERE class_id=%s ORDER BY id DESC",
-            (class_id,),
-        ).fetchall()
+        if subject.strip():
+            rows = c.execute(
+                "SELECT id, class_id, subject, title, mode, time_limit_min, source_name, quiz_json, created_at FROM quizzes WHERE class_id=%s AND subject=%s ORDER BY id DESC",
+                (class_id, subject.strip()),
+            ).fetchall()
+        else:
+            rows = c.execute(
+                "SELECT id, class_id, subject, title, mode, time_limit_min, source_name, quiz_json, created_at FROM quizzes WHERE class_id=%s ORDER BY id DESC",
+                (class_id,),
+            ).fetchall()
     out = []
     for r in rows:
         d = dict(r)
@@ -1054,14 +1069,16 @@ def list_quizzes(class_id: int):
 @app.post("/api/quizzes/generate", status_code=201)
 async def generate_quiz(
     class_id: int = Form(...),
+    subject: str = Form(""),
     title: str = Form(""),
     mode: str = Form("exam"),          # "exam" | "quiz"
     scope: str = Form("custom"),       # "full" | "custom"
     time_limit_min: int = Form(45),
+    custom_prompt: str = Form(""),
     raw_text: str = Form(""),
     mcq_count: int = Form(10),
     tf_count: int = Form(4),
-    essay_count: int = Form(3),
+    essay_count: int = Form(2),
     files: List[UploadFile] = File(default=[]),
     file: Optional[UploadFile] = File(None),
 ):
@@ -1090,21 +1107,18 @@ async def generate_quiz(
             inline_parts.append(parsed["inline"])
 
     if not extracted_text and not inline_parts:
-        raise HTTPException(400, "Vui lòng kéo thả file đề bài hoặc dán nội dung đề.")
+        raise HTTPException(400, "Vui lòng kéo thả file/ảnh đề bài hoặc dán nội dung đề.")
 
     source_name = ", ".join(source_names)
+    clean_subject = subject.strip() or cls["subject"] or "Chung"
     clean_mode = "quiz" if mode == "quiz" else "exam"
     clean_scope = "full" if scope == "full" else "custom"
     clean_time = max(0, min(180, time_limit_min))
-    quiz_title = title.strip() or (Path(source_names[0]).stem if source_names else f"Bộ đề {cls['name']}")
+    quiz_title = title.strip() or (Path(source_names[0]).stem if source_names else f"Bộ đề {clean_subject} - {cls['name']}")
 
-    MAX_MCQ = 50
-    MAX_TF = 20
-    MAX_ESSAY = 15
-
-    mcq_n = max(0, min(MAX_MCQ, mcq_count))
-    tf_n = max(0, min(MAX_TF, tf_count))
-    essay_n = max(0, min(MAX_ESSAY, essay_count))
+    mcq_n = max(0, min(100, mcq_count))
+    tf_n = max(0, min(50, tf_count))
+    essay_n = max(0, min(30, essay_count))
 
     if clean_mode == "exam":
         mode_desc = (
@@ -1113,14 +1127,14 @@ async def generate_quiz(
         )
     else:
         mode_desc = (
-            "Đây là BỘ QUIZ TRÒ CHƠI ÔN TẬP (vừa học vừa chơi) dựa trên kiến thức từ tài liệu được cung cấp. "
-            "Hãy đặt câu hỏi ngắn gọn, sinh động, thú vị, dễ đọc nhanh trên màn hình để học sinh hứng thú ôn tập."
+            "Đây là BỘ QUIZ TRÒ CHƠI CUTE ÔN TẬP (vừa học vừa chơi) dựa trên kiến thức/từ vựng từ tài liệu hoặc ảnh được cung cấp. "
+            "Hãy đặt câu hỏi ngắn gọn, sinh động, vui vẻ, dễ nhớ (phù hợp cả học thuộc từ vựng tiếng Anh, công thức, kiến thức nhanh)."
         )
 
     if clean_scope == "full":
         count_desc = (
-            "CHẾ ĐỘ FULL THEO ĐỀ: Hãy trích xuất / tạo ĐẦY ĐỦ TẤT CẢ các câu hỏi có trong tài liệu/đề đã tải lên "
-            "(phân loại đúng vào 3 mảng mcq, tf, essay tương ứng; không bỏ sót câu nào trong đề, tối đa 40 câu)."
+            "CHẾ ĐỘ FULL THEO TÀI LIỆU/ẢNH: Hãy trích xuất / tạo ĐẦY ĐỦ TẤT CẢ các câu hỏi hoặc toàn bộ từ vựng/kiến thức có trong tài liệu hoặc ảnh đã tải lên "
+            "(phân loại vào 3 mảng mcq, tf, essay tương ứng; không bỏ sót mục nào)."
         )
     else:
         count_desc = (
@@ -1128,9 +1142,11 @@ async def generate_quiz(
             f"{tf_n} câu đúng/sai (tf, answer là true/false), {essay_n} câu tự luận (essay)."
         )
 
+    user_req = f"\nYÊU CẦU RIÊNG CỦA GIÁO VIÊN: {custom_prompt.strip()}\n" if custom_prompt.strip() else ""
+
     prompt = (
-        f"Bạn là trợ lý giáo viên/gia sư cho lớp '{cls['name']}' (môn: {cls['subject'] or 'Tổng hợp'}). "
-        f"{mode_desc}\n"
+        f"Bạn là trợ lý giáo viên/gia sư cho lớp '{cls['name']}' (môn: {clean_subject}). "
+        f"{mode_desc}{user_req}\n"
         "CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ (không markdown, không ```json, không lời giải thích ngoài JSON) theo cấu trúc sau:\n"
         "{\n"
         '  "mcq": [\n'
@@ -1170,14 +1186,15 @@ async def generate_quiz(
 
     with db() as c:
         cur = c.execute(
-            "INSERT INTO quizzes(class_id, title, mode, time_limit_min, source_name, source_text, quiz_json) VALUES(%s,%s,%s,%s,%s,%s,%s)",
-            (class_id, quiz_title, clean_mode, clean_time, source_name[:255], extracted_text[:50000], json.dumps(normalized, ensure_ascii=False)),
+            "INSERT INTO quizzes(class_id, subject, title, mode, time_limit_min, source_name, source_text, quiz_json) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
+            (class_id, clean_subject[:80], quiz_title, clean_mode, clean_time, source_name[:255], extracted_text[:50000], json.dumps(normalized, ensure_ascii=False)),
         )
         qid = cur.lastrowid
 
     return {
         "id": qid,
         "class_id": class_id,
+        "subject": clean_subject,
         "title": quiz_title,
         "mode": clean_mode,
         "time_limit_min": clean_time,
@@ -1195,21 +1212,29 @@ def delete_quiz(quiz_id: int):
 class AttemptIn(BaseModel):
     quiz_id: int
     class_id: int
+    subject: str = "Chung"
     quiz_title: str = Field(min_length=1, max_length=200)
     mode: str = Field("exam", pattern=r"^(exam|game)$")
     correct_count: int = Field(0, ge=0)
     total_count: int = Field(0, ge=0)
     score_text: str = ""
     duration_sec: int = Field(0, ge=0)
+    analysis_json: str = ""
 
 
 @app.get("/api/quiz-attempts")
-def list_quiz_attempts(class_id: int):
+def list_quiz_attempts(class_id: int, subject: str = ""):
     with db() as c:
-        rows = c.execute(
-            "SELECT * FROM quiz_attempts WHERE class_id=%s ORDER BY id DESC LIMIT 100",
-            (class_id,),
-        ).fetchall()
+        if subject.strip():
+            rows = c.execute(
+                "SELECT * FROM quiz_attempts WHERE class_id=%s AND subject=%s ORDER BY id DESC LIMIT 100",
+                (class_id, subject.strip()),
+            ).fetchall()
+        else:
+            rows = c.execute(
+                "SELECT * FROM quiz_attempts WHERE class_id=%s ORDER BY id DESC LIMIT 100",
+                (class_id,),
+            ).fetchall()
     out = []
     for r in rows:
         d = dict(r)
@@ -1224,10 +1249,10 @@ def create_quiz_attempt(body: AttemptIn):
     with db() as c:
         cur = c.execute(
             """
-            INSERT INTO quiz_attempts(quiz_id, class_id, quiz_title, mode, correct_count, total_count, score_text, duration_sec)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+            INSERT INTO quiz_attempts(quiz_id, class_id, subject, quiz_title, mode, correct_count, total_count, score_text, duration_sec, analysis_json)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             """,
-            (body.quiz_id, body.class_id, body.quiz_title, body.mode, body.correct_count, body.total_count, body.score_text, body.duration_sec),
+            (body.quiz_id, body.class_id, body.subject[:80], body.quiz_title, body.mode, body.correct_count, body.total_count, body.score_text, body.duration_sec, body.analysis_json),
         )
         return {"id": cur.lastrowid}
 
