@@ -1043,19 +1043,21 @@ def _call_gemini_parts(parts: list, temperature: float = 0.4, max_tokens: int = 
 @app.get("/api/quizzes")
 def list_quizzes(class_id: int, subject: str = ""):
     with db() as c:
+        cols = "id, class_id, subject, title, mode, time_limit_min, source_name, (source_text IS NOT NULL AND source_text != '') AS has_source, quiz_json, created_at"
         if subject.strip():
             rows = c.execute(
-                "SELECT id, class_id, subject, title, mode, time_limit_min, source_name, quiz_json, created_at FROM quizzes WHERE class_id=%s AND subject=%s ORDER BY id DESC",
+                f"SELECT {cols} FROM quizzes WHERE class_id=%s AND subject=%s ORDER BY id DESC",
                 (class_id, subject.strip()),
             ).fetchall()
         else:
             rows = c.execute(
-                "SELECT id, class_id, subject, title, mode, time_limit_min, source_name, quiz_json, created_at FROM quizzes WHERE class_id=%s ORDER BY id DESC",
+                f"SELECT {cols} FROM quizzes WHERE class_id=%s ORDER BY id DESC",
                 (class_id,),
             ).fetchall()
     out = []
     for r in rows:
         d = dict(r)
+        d["has_source"] = bool(d.get("has_source"))
         try:
             d["quiz"] = json.loads(d.pop("quiz_json"))
         except Exception:
@@ -1076,6 +1078,7 @@ async def generate_quiz(
     time_limit_min: int = Form(45),
     custom_prompt: str = Form(""),
     raw_text: str = Form(""),
+    reuse_quiz_id: Optional[int] = Form(None),
     mcq_count: int = Form(10),
     tf_count: int = Form(4),
     essay_count: int = Form(2),
@@ -1087,12 +1090,41 @@ async def generate_quiz(
         if not cls:
             raise HTTPException(404, "Lớp học không tồn tại")
 
+        reused_questions = []
+        reused_source_name = ""
+        reused_source_text = ""
+        if reuse_quiz_id:
+            prev = c.execute(
+                "SELECT source_name, source_text, quiz_json FROM quizzes WHERE id=%s AND class_id=%s",
+                (reuse_quiz_id, class_id),
+            ).fetchone()
+            if not prev or not (prev.get("source_text") or "").strip():
+                raise HTTPException(404, "Không tìm thấy nội dung file gốc để dùng lại")
+            reused_source_name = prev.get("source_name") or ""
+            reused_source_text = prev.get("source_text") or ""
+            # Collect existing questions from this deck (and any siblings from the same source_name)
+            siblings = c.execute(
+                "SELECT quiz_json FROM quizzes WHERE class_id=%s AND (id=%s OR (source_name=%s AND source_name != '')) ORDER BY id DESC LIMIT 6",
+                (class_id, reuse_quiz_id, reused_source_name),
+            ).fetchall()
+            for sb in siblings:
+                try:
+                    qj = json.loads(sb.get("quiz_json") or "{}")
+                    for k in ("mcq", "tf", "essay"):
+                        for it in qj.get(k) or []:
+                            if it.get("q"):
+                                reused_questions.append(it["q"])
+                except Exception:
+                    pass
+
     all_files = [f for f in (files or []) if f and f.filename]
     if file and file.filename:
         all_files.append(file)
 
-    source_names = []
+    source_names = [reused_source_name] if reused_source_name else []
     extracted_text = raw_text.strip()
+    if reused_source_text:
+        extracted_text = (reused_source_text + ("\n\n" + extracted_text if extracted_text else "")).strip()
     inline_parts = []
 
     for f in all_files:
@@ -1107,9 +1139,9 @@ async def generate_quiz(
             inline_parts.append(parsed["inline"])
 
     if not extracted_text and not inline_parts:
-        raise HTTPException(400, "Vui lòng kéo thả file/ảnh đề bài hoặc dán nội dung đề.")
+        raise HTTPException(400, "Vui lòng kéo thả file/ảnh đề bài, chọn lại file cũ hoặc dán nội dung đề.")
 
-    source_name = ", ".join(source_names)
+    source_name = ", ".join([s for s in source_names if s])
     clean_subject = subject.strip() or cls["subject"] or "Chung"
     clean_mode = "quiz" if mode == "quiz" else "exam"
     clean_scope = "full" if scope == "full" else "custom"
@@ -1143,10 +1175,18 @@ async def generate_quiz(
         )
 
     user_req = f"\nYÊU CẦU RIÊNG CỦA GIÁO VIÊN: {custom_prompt.strip()}\n" if custom_prompt.strip() else ""
+    avoid_dup = ""
+    if reused_questions:
+        listed = "\n".join(f"- {q}" for q in reused_questions[:50])
+        avoid_dup = (
+            "\nLƯU Ý QUAN TRỌNG (DÙNG LẠI TÀI LIỆU CŨ ĐỂ TẠO ĐỀ MỚI): "
+            "Hãy chọn lọc hoặc biên soạn các câu hỏi MỚI KHÁC HOÀN TOÀN với những câu đã tạo trước đây bên dưới:\n"
+            f"{listed}\n"
+        )
 
     prompt = (
         f"Bạn là trợ lý giáo viên/gia sư cho lớp '{cls['name']}' (môn: {clean_subject}). "
-        f"{mode_desc}{user_req}\n"
+        f"{mode_desc}{user_req}{avoid_dup}\n"
         "CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ (không markdown, không ```json, không lời giải thích ngoài JSON) theo cấu trúc sau:\n"
         "{\n"
         '  "mcq": [\n'
@@ -1199,6 +1239,7 @@ async def generate_quiz(
         "mode": clean_mode,
         "time_limit_min": clean_time,
         "source_name": source_name,
+        "has_source": bool(extracted_text),
         "quiz": normalized,
     }
 

@@ -1700,6 +1700,7 @@ function renderQuizHistoryPanel(cls) {
 }
 
 function renderQuizDecksAndGeneratorHtml(cls) {
+  const reusable = state.quizzes.filter(q => q.has_source);
   return `
     <form class="panel" id="quizGenForm">
       <div class="panel-head">
@@ -1717,6 +1718,19 @@ function renderQuizDecksAndGeneratorHtml(cls) {
       <div class="upload-actions-row">
         <button type="button" class="btn btn-sm btn-soft" id="quizCameraBtn">📷 Chụp ảnh đề / từ vựng</button>
         <button type="button" class="btn btn-sm btn-ghost" id="quizImageBtn">🖼️ Gửi ảnh từ thư viện</button>
+        ${
+          reusable.length
+            ? `<select id="quizReuseSelect" style="width:auto;max-width:280px;font-size:12px;font-weight:600">
+                <option value="">♻️ Dùng lại file cũ đã gửi...</option>
+                ${reusable
+                  .map(
+                    r =>
+                      `<option value="${r.id}">${esc(r.source_name || r.title)} (${(r.quiz?.mcq?.length || 0) + (r.quiz?.tf?.length || 0) + (r.quiz?.essay?.length || 0)} câu đã tạo)</option>`
+                  )
+                  .join("")}
+              </select>`
+            : ""
+        }
       </div>
       <div class="file-chips-list" id="quizFileChips">${renderFileChipsHtml()}</div>
 
@@ -1807,6 +1821,7 @@ function renderQuizDecksAndGeneratorHtml(cls) {
                     <div class="quiz-card-actions">
                       <button type="button" class="btn btn-sm btn-primary" data-play-quiz="${q.id}">${isQuiz ? "Làm Quiz" : "Làm đề thi"}</button>
                       <button type="button" class="btn btn-sm btn-soft" data-play-game="${q.id}">Chơi Quiz Cute</button>
+                      ${q.has_source ? `<button type="button" class="btn btn-sm btn-ghost" data-reuse-quiz="${q.id}">♻️ Tạo đề mới từ file này</button>` : ""}
                       <button type="button" class="btn btn-sm btn-danger-ghost" data-del-quiz="${q.id}">Xóa</button>
                     </div>
                   </div>`;
@@ -1823,6 +1838,28 @@ function bindQuizGeneratorEvents(cls) {
   const ws = $("#quizWorkspace");
   let genMode = "exam";
   let genScope = "full";
+  let reuseQuizId = null;
+
+  const renderChips = () => {
+    let html = renderFileChipsHtml();
+    if (reuseQuizId) {
+      const rq = state.quizzes.find(x => x.id === reuseQuizId);
+      if (rq) {
+        html =
+          `<span class="file-chip" style="border-color:var(--accent);background:#FFFBEB">
+            <span class="file-chip-icon">♻️</span>
+            <span>Dùng lại file: ${esc(rq.source_name || rq.title)} (tạo câu mới không trùng)</span>
+            <button type="button" class="file-chip-rm" id="clearReuseBtn" aria-label="Bỏ chọn">&times;</button>
+          </span>` + html;
+      }
+    }
+    $("#quizFileChips").innerHTML = html;
+    $("#clearReuseBtn")?.addEventListener("click", () => {
+      reuseQuizId = null;
+      if ($("#quizReuseSelect")) $("#quizReuseSelect").value = "";
+      renderChips();
+    });
+  };
 
   const addFiles = fileList => {
     for (const f of fileList) {
@@ -1830,8 +1867,13 @@ function bindQuizGeneratorEvents(cls) {
         selectedQuizFiles.push(f);
       }
     }
-    $("#quizFileChips").innerHTML = renderFileChipsHtml();
+    renderChips();
   };
+
+  $("#quizReuseSelect")?.addEventListener("change", e => {
+    reuseQuizId = e.target.value ? Number(e.target.value) : null;
+    renderChips();
+  });
 
   const dz = $("#quizDropZone");
   const fi = $("#quizFileInput");
@@ -1857,7 +1899,7 @@ function bindQuizGeneratorEvents(cls) {
     const rm = e.target.closest("[data-rm-file]");
     if (rm) {
       selectedQuizFiles.splice(Number(rm.dataset.rmFile), 1);
-      $("#quizFileChips").innerHTML = renderFileChipsHtml();
+      renderChips();
     }
   });
 
@@ -1880,8 +1922,8 @@ function bindQuizGeneratorEvents(cls) {
   $("#quizGenForm").onsubmit = async e => {
     e.preventDefault();
     const rawText = $("#quizRawText").value.trim();
-    if (!selectedQuizFiles.length && !rawText) {
-      toast("Vui lòng kéo thả file, chụp ảnh, gửi ảnh hoặc dán nội dung đề bài.", "warn");
+    if (!selectedQuizFiles.length && !rawText && !reuseQuizId) {
+      toast("Vui lòng kéo thả file, chọn lại file cũ, chụp ảnh hoặc dán nội dung đề.", "warn");
       return;
     }
     const fd = new FormData();
@@ -1893,6 +1935,7 @@ function bindQuizGeneratorEvents(cls) {
     fd.append("time_limit_min", genMode === "exam" ? ($("#quizTimeLimit").value || "45") : "0");
     fd.append("custom_prompt", $("#quizCustomPrompt").value.trim());
     fd.append("raw_text", rawText);
+    if (reuseQuizId) fd.append("reuse_quiz_id", String(reuseQuizId));
     fd.append("mcq_count", $("#quizMcqCount").value || "10");
     fd.append("tf_count", $("#quizTfCount").value || "4");
     fd.append("essay_count", $("#quizEssayCount").value || "2");
@@ -1939,6 +1982,20 @@ function bindQuizGeneratorEvents(cls) {
       renderQuizWorkspace(cls);
     };
   });
+  ws.querySelectorAll("[data-reuse-quiz]").forEach(b => {
+    b.onclick = () => {
+      reuseQuizId = Number(b.dataset.reuseQuiz);
+      if ($("#quizReuseSelect")) $("#quizReuseSelect").value = String(reuseQuizId);
+      // Switch to custom count so user can pick e.g. 15 new questions right away
+      genScope = "custom";
+      $("#quizScopeSwitch").querySelectorAll("[data-gen-scope]").forEach(x => x.classList.toggle("active", x.dataset.genScope === "custom"));
+      $("#quizCustomCountsWrap").classList.remove("hidden");
+      renderChips();
+      $("#quizGenForm").scrollIntoView({ behavior: "smooth", block: "start" });
+      toast("Đã chọn lại file gốc! Hãy chỉnh số câu muốn tạo thêm rồi bấm Tạo Đề / Quiz.");
+    };
+  });
+
   ws.querySelectorAll("[data-del-quiz]").forEach(b => {
     b.onclick = async () => {
       if (confirm("Xóa bộ đề này?")) {
