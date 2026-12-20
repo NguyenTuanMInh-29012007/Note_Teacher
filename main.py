@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1018,7 +1019,16 @@ def _call_gemini_parts(
     if not api_key:
         raise HTTPException(500, "Chưa cấu hình GEMINI_API_KEY")
 
-    models_to_try = ["gemini-flash-lite-latest", "gemini-flash-latest", "gemma-4-26b-a4b-it"]
+    models_to_try = [
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-pro-latest",
+        "gemma-4-31b-it",
+        "gemma-4-26b-a4b-it",
+    ]
     last_err = "Không kết nối được AI"
     for model_name in models_to_try:
         if model_name.startswith("gemma") and any("inline_data" in p for p in parts):
@@ -1047,14 +1057,18 @@ def _call_gemini_parts(
                     return txt
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="ignore")
-            last_err = f"Lỗi Gemini API ({e.code}): {err_body[:200]}"
-            if e.code in (429, 500, 502, 503, 504, 404):
+            if e.code in (429, 503):
+                last_err = f"Máy chủ AI đang quá tải tạm thời ({e.code}). Vui lòng bấm tạo lại sau vài giây."
+                time.sleep(1.5)
+                continue
+            last_err = f"Lỗi Gemini API ({e.code}): {err_body[:180]}"
+            if e.code in (404, 500, 502, 504):
                 continue
             raise HTTPException(502, last_err)
         except Exception as e:
             last_err = f"Không kết nối được Gemini API: {e}"
             continue
-    raise HTTPException(502, last_err)
+    raise HTTPException(503, last_err)
 
 
 @app.get("/api/quizzes")
