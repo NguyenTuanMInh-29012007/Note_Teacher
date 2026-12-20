@@ -27,7 +27,8 @@ let state = {
   reportNote: "Học sinh tiếp thu bài tốt, cần duy trì làm bài tập về nhà đầy đủ.",
   quizClassId: null,
   quizSubject: "",
-  quizSubTab: "decks", // "decks" | "history"
+  quizSubTab: "exams", // "exams" | "quizzes" | "history"
+  historyFilter: "all", // "all" | "exam" | "game"
   quizzes: [],
   quizAttempts: [],
   activeQuizId: null,
@@ -1601,6 +1602,14 @@ function renderFileChipsHtml() {
     .join("");
 }
 
+function fmtDateTime(dtStr) {
+  if (!dtStr) return "—";
+  const [dPart, tPart] = String(dtStr).trim().split(/[ T]/);
+  const dText = dPart && dPart.includes("-") ? dmy(dPart) : dPart;
+  const tText = tPart ? tPart.slice(0, 5) : "";
+  return tText ? `${dText} · ${tText}` : dText;
+}
+
 function renderQuizWorkspace(cls) {
   const ws = $("#quizWorkspace");
   if (!ws) return;
@@ -1620,16 +1629,20 @@ function renderQuizWorkspace(cls) {
     }
   }
 
+  const examDecks = state.quizzes.filter(q => q.mode !== "quiz");
+  const quizDecks = state.quizzes.filter(q => q.mode === "quiz");
+
   ws.innerHTML = `
     <div class="quiz-subtabs">
-      <button type="button" class="quiz-subtab ${state.quizSubTab === "decks" ? "active" : ""}" data-qsub="decks">Kho đề &amp; Tạo mới (${state.quizzes.length})</button>
-      <button type="button" class="quiz-subtab ${state.quizSubTab === "history" ? "active" : ""}" data-qsub="history">Lịch sử bài làm &amp; Điểm (${state.quizAttempts.length})</button>
+      <button type="button" class="quiz-subtab ${state.quizSubTab === "exams" ? "active" : ""}" data-qsub="exams">📝 Đề kiểm tra / Đề thi (${examDecks.length})</button>
+      <button type="button" class="quiz-subtab ${state.quizSubTab === "quizzes" ? "active" : ""}" data-qsub="quizzes">✨ Kho Quiz &amp; Trò chơi (${quizDecks.length})</button>
+      <button type="button" class="quiz-subtab ${state.quizSubTab === "history" ? "active" : ""}" data-qsub="history">📊 Lịch sử bài làm &amp; Điểm (${state.quizAttempts.length})</button>
     </div>
 
     ${
       state.quizSubTab === "history"
         ? renderQuizHistoryPanel(cls)
-        : renderQuizDecksAndGeneratorHtml(cls)
+        : renderQuizDecksAndGeneratorHtml(cls, state.quizSubTab === "quizzes" ? "quiz" : "exam")
     }
   `;
 
@@ -1641,6 +1654,12 @@ function renderQuizWorkspace(cls) {
   });
 
   if (state.quizSubTab === "history") {
+    ws.querySelectorAll("[data-hfilter]").forEach(b => {
+      b.onclick = () => {
+        state.historyFilter = b.dataset.hfilter;
+        renderQuizWorkspace(cls);
+      };
+    });
     ws.querySelectorAll("[data-del-attempt]").forEach(b => {
       b.onclick = async () => {
         if (confirm("Xóa bản ghi lịch sử làm bài này?")) {
@@ -1672,33 +1691,48 @@ function renderQuizWorkspace(cls) {
     return;
   }
 
-  bindQuizGeneratorEvents(cls);
+  bindQuizGeneratorEvents(cls, state.quizSubTab === "quizzes" ? "quiz" : "exam");
 }
 
 function renderQuizHistoryPanel(cls) {
+  const filtered = state.quizAttempts.filter(a => {
+    if (state.historyFilter === "all") return true;
+    return a.mode === state.historyFilter;
+  });
+  const examCount = state.quizAttempts.filter(a => a.mode !== "game").length;
+  const gameCount = state.quizAttempts.filter(a => a.mode === "game").length;
+
   return `
     <div class="panel">
       <div class="panel-head">
-        <h3>Lịch sử bài làm &amp; Điểm — Lớp ${esc(cls.name)} · Môn ${esc(state.quizSubject)}</h3>
+        <div>
+          <h3>Lịch sử bài làm &amp; Điểm — Lớp ${esc(cls.name)} · Môn ${esc(state.quizSubject)}</h3>
+          <span style="font-size:12px;color:var(--muted)">Ghi rõ ngày giờ nộp bài để dễ phân biệt từng lần làm</span>
+        </div>
+        <div class="session-filter-tabs">
+          <button type="button" class="session-filter-btn ${state.historyFilter === "all" ? "active" : ""}" data-hfilter="all">Tất cả (${state.quizAttempts.length})</button>
+          <button type="button" class="session-filter-btn ${state.historyFilter === "exam" ? "active" : ""}" data-hfilter="exam">📝 Đề thi (${examCount})</button>
+          <button type="button" class="session-filter-btn ${state.historyFilter === "game" ? "active" : ""}" data-hfilter="game">✨ Quiz &amp; Trò chơi (${gameCount})</button>
+        </div>
       </div>
       <div id="historyAnalysisBox" class="analysis-box hidden" style="margin-bottom:14px"></div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Bộ đề</th>
-              <th>Chế độ</th>
+              <th>Tên Đề / Quiz</th>
+              <th>Loại</th>
               <th>Số câu đúng</th>
               <th>Điểm</th>
-              <th>Thời gian</th>
-              <th>Ngày làm</th>
+              <th>Thời gian làm</th>
+              <th>Ngày giờ làm bài</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
             ${
-              state.quizAttempts.length
-                ? state.quizAttempts
+              filtered.length
+                ? filtered
                     .map(a => {
                       const mins = Math.floor((a.duration_sec || 0) / 60);
                       const secs = (a.duration_sec || 0) % 60;
@@ -1706,11 +1740,11 @@ function renderQuizHistoryPanel(cls) {
                       return `
                       <tr>
                         <td><strong>${esc(a.quiz_title)}</strong></td>
-                        <td><span class="tag ${a.mode === "game" ? "makeup" : "scheduled"}">${a.mode === "game" ? "Quiz Cute" : "Đề thi"}</span></td>
+                        <td><span class="tag ${a.mode === "game" ? "makeup" : "scheduled"}">${a.mode === "game" ? "Quiz & Trò chơi" : "Đề thi"}</span></td>
                         <td><strong>${a.correct_count}/${a.total_count}</strong></td>
                         <td><strong style="color:var(--primary-dark)">${esc(a.score_text)}</strong></td>
                         <td>${durText}</td>
-                        <td>${esc((a.created_at || "").slice(0, 16))}</td>
+                        <td><strong>${esc(fmtDateTime(a.created_at))}</strong></td>
                         <td class="td-actions">
                           ${a.analysis_json ? `<button type="button" class="btn btn-sm btn-soft" data-view-analysis="${a.id}">Phân tích</button>` : ""}
                           <button type="button" class="btn btn-sm btn-danger-ghost" data-del-attempt="${a.id}">Xóa</button>
@@ -1718,7 +1752,7 @@ function renderQuizHistoryPanel(cls) {
                       </tr>`;
                     })
                     .join("")
-                : `<tr><td colspan="7" class="empty-state">Môn ${esc(state.quizSubject)} của lớp ${esc(cls.name)} chưa có lịch sử bài làm nào.</td></tr>`
+                : `<tr><td colspan="7" class="empty-state">Mục này chưa có lịch sử bài làm nào.</td></tr>`
             }
           </tbody>
         </table>
@@ -1727,12 +1761,16 @@ function renderQuizHistoryPanel(cls) {
   `;
 }
 
-function renderQuizDecksAndGeneratorHtml(cls) {
+function renderQuizDecksAndGeneratorHtml(cls, defaultMode = "exam") {
+  const isQuizSection = defaultMode === "quiz";
+  const decks = state.quizzes.filter(q => (isQuizSection ? q.mode === "quiz" : q.mode !== "quiz"));
   const reusable = state.quizzes.filter(q => q.has_source);
+  const today = todayIso();
+
   return `
     <form class="panel" id="quizGenForm">
       <div class="panel-head">
-        <h3>Tạo Đề / Quiz Cute mới — ${esc(cls.name)} · ${esc(state.quizSubject)}</h3>
+        <h3>${isQuizSection ? `Tạo Quiz Cute &amp; Trò chơi mới — ${esc(cls.name)} · ${esc(state.quizSubject)}` : `Tạo Đề kiểm tra / Đề thi mới — ${esc(cls.name)} · ${esc(state.quizSubject)}`}</h3>
       </div>
 
       <div class="quiz-dropzone" id="quizDropZone">
@@ -1763,13 +1801,13 @@ function renderQuizDecksAndGeneratorHtml(cls) {
       <div class="file-chips-list" id="quizFileChips">${renderFileChipsHtml()}</div>
 
       <div class="mode-switch-row" id="quizModeSwitch">
-        <button type="button" class="mode-option active" data-gen-mode="exam">
+        <button type="button" class="mode-option ${!isQuizSection ? "active" : ""}" data-gen-mode="exam">
           <strong>📝 Tạo Đề thi / Kiểm tra</strong>
-          <span>Đúng form đề kiểm tra, có đồng hồ bấm giờ làm bài</span>
+          <span>Lưu vào Kho Đề thi, có đồng hồ bấm giờ &amp; ngày thi</span>
         </button>
-        <button type="button" class="mode-option" data-gen-mode="quiz">
+        <button type="button" class="mode-option ${isQuizSection ? "active" : ""}" data-gen-mode="quiz">
           <strong>✨ Tạo Quiz Cute (Vừa học vừa chơi)</strong>
-          <span>Trò chơi ôn tập sinh động, học từ vựng &amp; kiến thức cực vui</span>
+          <span>Lưu vào Kho Quiz &amp; Trò chơi để ôn tập sinh động</span>
         </button>
       </div>
 
@@ -1784,11 +1822,14 @@ function renderQuizDecksAndGeneratorHtml(cls) {
         </button>
       </div>
 
-      <div class="quiz-gen-grid" style="grid-template-columns:2fr 1fr">
+      <div class="quiz-gen-grid" style="grid-template-columns:2fr 1fr 1fr">
         <label>Tên bộ đề / bài ôn tập
-          <input id="quizTitleInput" placeholder="VD: Từ vựng Unit 3 - ${esc(cls.name)}">
+          <input id="quizTitleInput" placeholder="${isQuizSection ? `VD: Quiz Từ vựng Unit 3 - ${esc(cls.name)}` : `VD: Đề kiểm tra 45 phút - ${esc(cls.name)}`}">
         </label>
-        <label id="quizTimeWrap">Thời gian làm bài (phút, 0 = không giới hạn)
+        <label>${isQuizSection ? "Ngày ôn tập" : "Ngày làm đề (dự kiến)"}
+          <input id="quizTargetDate" type="date" value="${today}">
+        </label>
+        <label id="quizTimeWrap" class="${isQuizSection ? "hidden" : ""}">Thời gian thi (phút, 0 = KGH)
           <input id="quizTimeLimit" type="number" min="0" max="180" value="45">
         </label>
       </div>
@@ -1816,55 +1857,58 @@ function renderQuizDecksAndGeneratorHtml(cls) {
       </label>
 
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
-        <button type="submit" class="btn btn-primary" id="quizGenBtn">Tạo Đề / Quiz bằng AI</button>
+        <button type="submit" class="btn btn-primary" id="quizGenBtn">${isQuizSection ? "Tạo Quiz Cute bằng AI" : "Tạo Đề thi bằng AI"}</button>
       </div>
     </form>
 
     <div class="panel">
       <div class="panel-head">
-        <h3>Kho đề môn ${esc(state.quizSubject)} — Lớp ${esc(cls.name)} (${state.quizzes.length})</h3>
+        <h3>${isQuizSection ? `Kho Quiz &amp; Trò chơi — ${esc(cls.name)} · ${esc(state.quizSubject)} (${decks.length})` : `Kho Đề kiểm tra / Đề thi — ${esc(cls.name)} · ${esc(state.quizSubject)} (${decks.length})`}</h3>
       </div>
       ${
-        state.quizzes.length
+        decks.length
           ? `<div class="quiz-list-grid">
-              ${state.quizzes
+              ${decks
                 .map(q => {
                   const mcqLen = q.quiz?.mcq?.length || 0;
                   const tfLen = q.quiz?.tf?.length || 0;
                   const essayLen = q.quiz?.essay?.length || 0;
                   const isQuiz = q.mode === "quiz";
+                  const targetD = q.target_date ? dmy(q.target_date) : "";
+                  const createdD = fmtDateTime(q.created_at);
                   return `
                   <div class="quiz-card">
                     <div>
-                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap">
                         <span class="tag ${isQuiz ? "makeup" : "scheduled"}">${isQuiz ? "Quiz Cute" : `Đề thi (${q.time_limit_min || 0}p)`}</span>
-                        <span style="font-size:11px;color:var(--muted)">${esc(q.subject || state.quizSubject)}</span>
+                        ${targetD ? `<span class="tag done">📆 ${isQuiz ? "Ngày ôn" : "Ngày làm"}: ${esc(targetD)}</span>` : ""}
                       </div>
                       <h4>${esc(q.title)}</h4>
-                      <div class="quiz-card-meta">
+                      <div class="quiz-card-meta" style="margin-top:4px">
+                        🕒 Tạo lúc: <strong>${esc(createdD)}</strong><br>
                         ${q.source_name ? `File: ${esc(q.source_name)} · ` : ""}
                         ${mcqLen} Trắc nghiệm · ${tfLen} Đúng/Sai · ${essayLen} Tự luận
                       </div>
                     </div>
                     <div class="quiz-card-actions">
                       <button type="button" class="btn btn-sm btn-primary" data-play-quiz="${q.id}">${isQuiz ? "Làm Quiz" : "Làm đề thi"}</button>
-                      <button type="button" class="btn btn-sm btn-soft" data-play-game="${q.id}">Chơi Quiz Cute</button>
-                      ${q.has_source ? `<button type="button" class="btn btn-sm btn-ghost" data-reuse-quiz="${q.id}">♻️ Tạo đề mới từ file này</button>` : ""}
+                      <button type="button" class="btn btn-sm btn-soft" data-play-game="${q.id}">Chơi Trò chơi</button>
+                      ${q.has_source ? `<button type="button" class="btn btn-sm btn-ghost" data-reuse-quiz="${q.id}">♻️ Tạo mới từ file này</button>` : ""}
                       <button type="button" class="btn btn-sm btn-danger-ghost" data-del-quiz="${q.id}">Xóa</button>
                     </div>
                   </div>`;
                 })
                 .join("")}
             </div>`
-          : `<div class="empty-state">Môn ${esc(state.quizSubject)} của lớp ${esc(cls.name)} chưa có bộ đề nào. Hãy kéo thả file hoặc chụp ảnh ở trên!</div>`
+          : `<div class="empty-state">${isQuizSection ? "Chưa có bộ Quiz nào" : "Chưa có Đề kiểm tra nào"} cho môn ${esc(state.quizSubject)} của lớp ${esc(cls.name)}.</div>`
       }
     </div>
   `;
 }
 
-function bindQuizGeneratorEvents(cls) {
+function bindQuizGeneratorEvents(cls, defaultMode = "exam") {
   const ws = $("#quizWorkspace");
-  let genMode = "exam";
+  let genMode = defaultMode;
   let genScope = "full";
   let reuseQuizId = null;
 
@@ -2032,6 +2076,7 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
       fd.append("subject", state.quizSubject);
       fd.append("title", $("#quizTitleInput").value.trim());
       fd.append("mode", genMode);
+      fd.append("target_date", $("#quizTargetDate").value || todayIso());
       fd.append("scope", genScope);
       fd.append("time_limit_min", genMode === "exam" ? ($("#quizTimeLimit").value || "45") : "0");
       fd.append("custom_prompt", $("#quizCustomPrompt").value.trim());
@@ -2060,6 +2105,7 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
       selectedQuizFiles = [];
       toast(`Đã tạo xong cho lớp ${cls.name} (${state.quizSubject})!`);
       state.quizzes.unshift(created);
+      state.quizSubTab = created.mode === "quiz" ? "quizzes" : "exams";
       state.activeQuizId = created.id;
       state.quizMode = created.mode === "quiz" ? "game" : "play";
       renderQuizWorkspace(cls);

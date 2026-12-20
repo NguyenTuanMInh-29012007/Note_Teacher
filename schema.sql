@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS quizzes (
   subject VARCHAR(80) DEFAULT 'Chung',
   title VARCHAR(200) NOT NULL,
   mode VARCHAR(20) DEFAULT 'exam',
+  target_date VARCHAR(10) DEFAULT '',
   time_limit_min INT DEFAULT 45,
   source_name VARCHAR(255) DEFAULT '',
   source_text LONGTEXT,

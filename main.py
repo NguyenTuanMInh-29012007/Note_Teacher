@@ -149,6 +149,9 @@ def init_db():
                 cur.execute("SHOW COLUMNS FROM quizzes LIKE 'mode'")
                 if not cur.fetchone():
                     cur.execute("ALTER TABLE quizzes ADD COLUMN mode VARCHAR(20) DEFAULT 'exam' AFTER title")
+                cur.execute("SHOW COLUMNS FROM quizzes LIKE 'target_date'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE quizzes ADD COLUMN target_date VARCHAR(10) DEFAULT '' AFTER mode")
                 cur.execute("SHOW COLUMNS FROM quizzes LIKE 'time_limit_min'")
                 if not cur.fetchone():
                     cur.execute("ALTER TABLE quizzes ADD COLUMN time_limit_min INT DEFAULT 45 AFTER mode")
@@ -1057,7 +1060,7 @@ def _call_gemini_parts(
 @app.get("/api/quizzes")
 def list_quizzes(class_id: int, subject: str = ""):
     with db() as c:
-        cols = "id, class_id, subject, title, mode, time_limit_min, source_name, (source_text IS NOT NULL AND source_text != '') AS has_source, quiz_json, created_at"
+        cols = "id, class_id, subject, title, mode, target_date, time_limit_min, source_name, (source_text IS NOT NULL AND source_text != '') AS has_source, quiz_json, created_at"
         if subject.strip():
             rows = c.execute(
                 f"SELECT {cols} FROM quizzes WHERE class_id=%s AND subject=%s ORDER BY id DESC",
@@ -1088,6 +1091,7 @@ async def generate_quiz(
     subject: str = Form(""),
     title: str = Form(""),
     mode: str = Form("exam"),          # "exam" | "quiz"
+    target_date: str = Form(""),       # YYYY-MM-DD
     scope: str = Form("custom"),       # "full" | "custom"
     time_limit_min: int = Form(45),
     custom_prompt: str = Form(""),
@@ -1158,6 +1162,7 @@ async def generate_quiz(
     source_name = ", ".join([s for s in source_names if s])
     clean_subject = subject.strip() or cls["subject"] or "Chung"
     clean_mode = "quiz" if mode == "quiz" else "exam"
+    clean_target_date = target_date.strip() or date.today().isoformat()
     clean_scope = "full" if scope == "full" else "custom"
     clean_time = max(0, min(180, time_limit_min))
     quiz_title = title.strip() or (Path(source_names[0]).stem if source_names else f"Bộ đề {clean_subject} - {cls['name']}")
@@ -1240,8 +1245,8 @@ async def generate_quiz(
 
     with db() as c:
         cur = c.execute(
-            "INSERT INTO quizzes(class_id, subject, title, mode, time_limit_min, source_name, source_text, quiz_json) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-            (class_id, clean_subject[:80], quiz_title, clean_mode, clean_time, source_name[:255], extracted_text[:50000], json.dumps(normalized, ensure_ascii=False)),
+            "INSERT INTO quizzes(class_id, subject, title, mode, target_date, time_limit_min, source_name, source_text, quiz_json) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (class_id, clean_subject[:80], quiz_title, clean_mode, clean_target_date[:10], clean_time, source_name[:255], extracted_text[:50000], json.dumps(normalized, ensure_ascii=False)),
         )
         qid = cur.lastrowid
 
@@ -1251,9 +1256,11 @@ async def generate_quiz(
         "subject": clean_subject,
         "title": quiz_title,
         "mode": clean_mode,
+        "target_date": clean_target_date,
         "time_limit_min": clean_time,
         "source_name": source_name,
         "has_source": bool(extracted_text),
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "quiz": normalized,
     }
 
