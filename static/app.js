@@ -2184,12 +2184,24 @@ function renderAnalysisItemsHtml(items) {
   `;
 }
 
+function fmtMath(t) {
+  let s = esc(t ?? "");
+  // Convert fractions like 3/-7, -3/7, x/4, 15/20, (a+b)/c into stacked horizontal-bar fractions
+  s = s.replace(/(?<![:\w\/])(-?\(?[A-Za-z0-9+−\-]+\)?)\s*\/\s*(-?\(?[A-Za-z0-9+−\-]+\)?)(?![\w\/])/g, (full, num, den) => {
+    // Skip dates like 20/12/2026 (20/12 already won't match because of /2026, and 4-digit year > 1000)
+    if (/^\d{4}$/.test(den)) return full;
+    return `<span class="frac"><span class="frac-num">${num}</span><span class="frac-den">${den}</span></span>`;
+  });
+  return s;
+}
+
 function renderQuizPlayer(ws, cls, qz) {
   stopWarmupGameTimer();
   const mcq = qz.quiz?.mcq || [];
   const tf = qz.quiz?.tf || [];
   const essay = qz.quiz?.essay || [];
   const letters = ["A", "B", "C", "D"];
+  const subLetters = ["a", "b", "c", "d"];
   const limitMin = Number(qz.time_limit_min) || 0;
   let remainingSec = limitMin > 0 ? limitMin * 60 : 0;
   let elapsedSec = 0;
@@ -2197,98 +2209,169 @@ function renderQuizPlayer(ws, cls, qz) {
 
   const fmtClock = sec => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
 
+  // Build unified question list for the corner navigator
+  const navItems = [];
+  mcq.forEach((_, i) => navItems.push({ num: navItems.length + 1, id: `q-mcq-${i}`, type: "mcq", idx: i }));
+  tf.forEach((_, i) => navItems.push({ num: navItems.length + 1, id: `q-tf-${i}`, type: "tf", idx: i }));
+  essay.forEach((_, i) => navItems.push({ num: navItems.length + 1, id: `q-essay-${i}`, type: "essay", idx: i }));
+
   ws.innerHTML = `
-    <div class="panel">
-      <div class="panel-head">
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head" style="margin-bottom:10px">
         <div>
           <h2 style="margin:0">${esc(qz.title)}</h2>
           <span style="font-size:13px;color:var(--muted)">Lớp: ${esc(cls.name)} · Môn: ${esc(qz.subject || state.quizSubject)} · ${mcq.length} Trắc nghiệm · ${tf.length} Đúng/Sai · ${essay.length} Tự luận</span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="button" class="btn btn-sm btn-soft" id="switchToGameBtn">Chơi Quiz Cute</button>
+          <button type="button" class="btn btn-sm btn-soft" id="switchToGameBtn">Chơi Trò chơi</button>
           <button type="button" class="btn btn-sm btn-ghost" id="downloadQuizHtmlBtn">Tải file Đề HTML</button>
           <button type="button" class="btn btn-sm btn-ghost" id="backToQuizListBtn">← Quay lại kho đề</button>
         </div>
       </div>
 
-      <div class="exam-timer-bar">
+      <div class="exam-timer-bar" style="position:static;margin-bottom:0">
         <span>${limitMin > 0 ? `⏱ Đề thi bấm giờ (${limitMin} phút)` : "⏱ Đang tính thời gian làm bài"}</span>
         <span class="exam-timer-clock" id="examClock">${limitMin > 0 ? fmtClock(remainingSec) : "00:00"}</span>
       </div>
+    </div>
 
-      <div id="quizScoreBanner" class="map-stats hidden"></div>
-      <div id="quizAnalysisBox" class="analysis-box hidden"></div>
+    <div id="quizScoreBanner" class="map-stats hidden"></div>
+    <div id="quizAnalysisBox" class="analysis-box hidden" style="margin-bottom:14px"></div>
 
-      ${
-        mcq.length
-          ? `<div class="quiz-section-title">Phần 1: Trắc nghiệm (${mcq.length} câu)</div>
-             ${mcq
-               .map(
-                 (item, i) => `
-               <div class="quiz-q-box" data-mcq="${i}">
-                 <div class="quiz-q-text">Câu ${i + 1}: ${esc(item.q)}</div>
-                 <div class="quiz-options">
-                   ${(item.options || [])
-                     .map(
-                       (opt, oi) => `
-                     <button type="button" class="quiz-opt-btn" data-mcq-pick="${i}" data-opt="${oi}">
-                       <strong>${letters[oi] || oi + 1}.</strong> ${esc(opt)}
-                     </button>`
-                     )
-                     .join("")}
-                 </div>
-                 <div class="quiz-explain hidden" data-mcq-exp="${i}">${esc(item.explain || "")}</div>
-               </div>`
-               )
-               .join("")}`
-          : ""
-      }
+    <div class="exam-layout">
+      <div class="exam-paper">
+        ${
+          mcq.length
+            ? `<div class="quiz-section-title" style="margin-top:0">Phần 1: Trắc nghiệm (${mcq.length} câu)</div>
+               ${mcq
+                 .map(
+                   (item, i) => `
+                 <div class="quiz-q-box" id="q-mcq-${i}" data-mcq="${i}">
+                   <div class="quiz-q-head">
+                     <span class="quiz-q-badge">Câu ${i + 1}</span>
+                   </div>
+                   <div class="quiz-q-text">${fmtMath(item.q)}</div>
+                   <div class="quiz-options">
+                     ${(item.options || [])
+                       .map(
+                         (opt, oi) => `
+                       <button type="button" class="quiz-opt-btn" data-mcq-pick="${i}" data-opt="${oi}">
+                         <span class="quiz-opt-letter">${letters[oi] || oi + 1}</span>
+                         <span>${fmtMath(opt)}</span>
+                       </button>`
+                       )
+                       .join("")}
+                   </div>
+                   <div class="quiz-explain hidden" data-mcq-exp="${i}">${fmtMath(item.explain || "")}</div>
+                 </div>`
+                 )
+                 .join("")}`
+            : ""
+        }
 
-      ${
-        tf.length
-          ? `<div class="quiz-section-title">Phần 2: Đúng / Sai (${tf.length} câu)</div>
-             ${tf
-               .map(
-                 (item, i) => `
-               <div class="quiz-q-box" data-tf="${i}">
-                 <div class="quiz-q-text">Câu ${i + 1}: ${esc(item.q)}</div>
-                 <div class="quiz-options">
-                   <button type="button" class="quiz-opt-btn" data-tf-pick="${i}" data-val="true">✓ Đúng</button>
-                   <button type="button" class="quiz-opt-btn" data-tf-pick="${i}" data-val="false">✕ Sai</button>
-                 </div>
-                 <div class="quiz-explain hidden" data-tf-exp="${i}">${esc(item.explain || "")}</div>
-               </div>`
-               )
-               .join("")}`
-          : ""
-      }
+        ${
+          tf.length
+            ? `<div class="quiz-section-title">Phần 2: Trắc nghiệm Đúng / Sai (${tf.length} câu)</div>
+               ${tf
+                 .map((item, i) => {
+                   const qNum = mcq.length + i + 1;
+                   const subItems = Array.isArray(item.items) && item.items.length
+                     ? item.items
+                     : [{ label: "a", text: item.q, answer: item.answer, explain: item.explain }];
+                   const stemText = Array.isArray(item.items) && item.items.length ? item.q : "Xét tính đúng sai của nhận định sau:";
+                   return `
+                 <div class="quiz-q-box" id="q-tf-${i}" data-tf="${i}">
+                   <div class="quiz-q-head">
+                     <span class="quiz-q-badge">Câu ${qNum}</span>
+                     <span style="font-size:12px;color:var(--muted);font-weight:600">Đúng / Sai (${subItems.length} ý)</span>
+                   </div>
+                   <div class="quiz-q-text">${fmtMath(stemText)}</div>
+                   <table class="tf-table">
+                     <tbody>
+                       ${subItems
+                         .map(
+                           (sub, si) => `
+                         <tr>
+                           <td><strong>${esc(sub.label || subLetters[si] || si + 1)})</strong> ${fmtMath(sub.text)}
+                             <div class="quiz-explain hidden" data-tf-exp="${i}-${si}" style="margin-top:6px">${fmtMath(sub.explain || "")}</div>
+                           </td>
+                           <td class="tf-choice-cell">
+                             <button type="button" class="tf-mini-btn" data-tf-pick="${i}-${si}" data-val="true">Đúng</button>
+                             <button type="button" class="tf-mini-btn" data-tf-pick="${i}-${si}" data-val="false">Sai</button>
+                           </td>
+                         </tr>`
+                         )
+                         .join("")}
+                     </tbody>
+                   </table>
+                 </div>`;
+                 })
+                 .join("")}`
+            : ""
+        }
 
-      ${
-        essay.length
-          ? `<div class="quiz-section-title">Phần 3: Tự luận (${essay.length} câu)</div>
-             ${essay
-               .map(
-                 (item, i) => `
-               <div class="quiz-q-box">
-                 <div class="quiz-q-text">Câu ${i + 1}: ${esc(item.q)}</div>
-                 <textarea rows="3" placeholder="Học sinh nhập bài làm tự luận vào đây..."></textarea>
-                 <div class="quiz-explain hidden" data-essay-ans="${i}">
-                   <strong>Gợi ý đáp án:</strong> ${esc(item.sample_answer || "")}
-                 </div>
-               </div>`
-               )
-               .join("")}`
-          : ""
-      }
+        ${
+          essay.length
+            ? `<div class="quiz-section-title">Phần 3: Tự luận (${essay.length} câu)</div>
+               ${essay
+                 .map(
+                   (item, i) => `
+                 <div class="quiz-q-box" id="q-essay-${i}">
+                   <div class="quiz-q-head">
+                     <span class="quiz-q-badge">Câu ${mcq.length + tf.length + i + 1}</span>
+                     <span style="font-size:12px;color:var(--muted);font-weight:600">Tự luận</span>
+                   </div>
+                   <div class="quiz-q-text">${fmtMath(item.q)}</div>
+                   <textarea class="essay-lined" data-essay-input="${i}" rows="5" placeholder="Viết bài làm tự luận tại đây..."></textarea>
+                   <div class="quiz-explain hidden" data-essay-ans="${i}">
+                     <strong>Gợi ý đáp án:</strong> ${fmtMath(item.sample_answer || "")}
+                   </div>
+                 </div>`
+                 )
+                 .join("")}`
+            : ""
+        }
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
-        <button type="button" class="btn btn-primary" id="gradeQuizBtn">Nộp bài &amp; Chấm điểm</button>
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
+          <button type="button" class="btn btn-primary" id="gradeQuizBtn">Nộp bài &amp; Chấm điểm</button>
+        </div>
       </div>
+
+      <aside class="exam-nav-panel">
+        <h4>Bảng câu hỏi (${navItems.length})</h4>
+        <div class="qnav-legend">
+          <span><i class="qnav-dot" style="background:var(--primary)"></i>Đã làm</span>
+          <span><i class="qnav-dot" style="background:var(--surface-2);border:1px solid var(--border)"></i>Chưa làm</span>
+        </div>
+        <div class="qnav-grid" id="examQNavGrid">
+          ${navItems
+            .map(
+              n => `<button type="button" class="qnav-btn" data-qjump="${n.id}" data-qnav-key="${n.type}-${n.idx}">${n.num}</button>`
+            )
+            .join("")}
+        </div>
+      </aside>
     </div>
   `;
 
   const mcqAnswers = {};
   const tfAnswers = {};
+
+  const markNavDone = (type, idx, isDone) => {
+    const btn = ws.querySelector(`[data-qnav-key="${type}-${idx}"]`);
+    if (btn) btn.classList.toggle("done", isDone);
+  };
+
+  $("#examQNavGrid").addEventListener("click", e => {
+    const btn = e.target.closest("[data-qjump]");
+    if (!btn) return;
+    const target = document.getElementById(btn.dataset.qjump);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.add("flash");
+      setTimeout(() => target.classList.remove("flash"), 900);
+    }
+  });
 
   const doGrade = async () => {
     if (graded) return;
@@ -2296,7 +2379,7 @@ function renderQuizPlayer(ws, cls, qz) {
     stopWarmupGameTimer();
 
     let correct = 0;
-    const totalAuto = mcq.length + tf.length;
+    let totalAuto = mcq.length;
     const analysisItems = [];
 
     mcq.forEach((item, i) => {
@@ -2318,27 +2401,46 @@ function renderQuizPlayer(ws, cls, qz) {
         else if (oi === picked && !isOk) b.classList.add("wrong");
       });
       ws.querySelector(`[data-mcq-exp="${i}"]`)?.classList.remove("hidden");
+      const navBtn = ws.querySelector(`[data-qnav-key="mcq-${i}"]`);
+      if (navBtn) {
+        navBtn.classList.remove("done");
+        navBtn.classList.add(isOk ? "correct" : "wrong");
+      }
     });
 
     tf.forEach((item, i) => {
-      const picked = tfAnswers[i];
-      const ans = Boolean(item.answer);
-      const isOk = picked === ans;
-      if (isOk) correct++;
-      analysisItems.push({
-        q: item.q,
-        isCorrect: isOk,
-        pickedText: picked === undefined ? "Chưa chọn" : picked ? "Đúng" : "Sai",
-        correctText: ans ? "Đúng" : "Sai",
-        explain: item.explain || "",
+      const subItems = Array.isArray(item.items) && item.items.length
+        ? item.items
+        : [{ label: "a", text: item.q, answer: item.answer, explain: item.explain }];
+      let allSubOk = true;
+      subItems.forEach((sub, si) => {
+        totalAuto++;
+        const key = `${i}-${si}`;
+        const picked = tfAnswers[key];
+        const ans = Boolean(sub.answer);
+        const isOk = picked === ans;
+        if (isOk) correct++;
+        else allSubOk = false;
+        analysisItems.push({
+          q: `${sub.label || subLetters[si] || si + 1}) ${sub.text}`,
+          isCorrect: isOk,
+          pickedText: picked === undefined ? "Chưa chọn" : picked ? "Đúng" : "Sai",
+          correctText: ans ? "Đúng" : "Sai",
+          explain: sub.explain || "",
+        });
+        ws.querySelectorAll(`[data-tf-pick="${key}"]`).forEach(b => {
+          const v = b.dataset.val === "true";
+          b.classList.remove("selected");
+          if (v === ans) b.classList.add("correct");
+          else if (v === picked && !isOk) b.classList.add("wrong");
+        });
+        ws.querySelector(`[data-tf-exp="${key}"]`)?.classList.remove("hidden");
       });
-      ws.querySelectorAll(`[data-tf-pick="${i}"]`).forEach(b => {
-        const v = b.dataset.val === "true";
-        b.classList.remove("selected");
-        if (v === ans) b.classList.add("correct");
-        else if (v === picked && !isOk) b.classList.add("wrong");
-      });
-      ws.querySelector(`[data-tf-exp="${i}"]`)?.classList.remove("hidden");
+      const navBtn = ws.querySelector(`[data-qnav-key="tf-${i}"]`);
+      if (navBtn) {
+        navBtn.classList.remove("done");
+        navBtn.classList.add(allSubOk ? "correct" : "wrong");
+      }
     });
 
     essay.forEach((_, i) => {
@@ -2423,22 +2525,32 @@ function renderQuizPlayer(ws, cls, qz) {
       const qi = Number(btn.dataset.mcqPick);
       mcqAnswers[qi] = Number(btn.dataset.opt);
       ws.querySelectorAll(`[data-mcq-pick="${qi}"]`).forEach(b => b.classList.toggle("selected", b === btn));
+      markNavDone("mcq", qi, true);
     };
   });
 
   ws.querySelectorAll("[data-tf-pick]").forEach(btn => {
     btn.onclick = () => {
       if (graded) return;
-      const qi = Number(btn.dataset.tfPick);
-      tfAnswers[qi] = btn.dataset.val === "true";
-      ws.querySelectorAll(`[data-tf-pick="${qi}"]`).forEach(b => b.classList.toggle("selected", b === btn));
+      const key = btn.dataset.tfPick;
+      const [qiStr] = key.split("-");
+      const qi = Number(qiStr);
+      tfAnswers[key] = btn.dataset.val === "true";
+      ws.querySelectorAll(`[data-tf-pick="${key}"]`).forEach(b => b.classList.toggle("selected", b === btn));
+      markNavDone("tf", qi, true);
+    };
+  });
+
+  ws.querySelectorAll("[data-essay-input]").forEach(ta => {
+    ta.oninput = () => {
+      markNavDone("essay", Number(ta.dataset.essayInput), ta.value.trim().length > 0);
     };
   });
 
   $("#gradeQuizBtn").onclick = doGrade;
 
   $("#downloadQuizHtmlBtn").onclick = () => {
-    const htmlDoc = `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(qz.title)}</title><style>body{font-family:"Segoe UI",Arial,sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#0f172a;line-height:1.6}h1{color:#0f766e}h2{border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-top:24px}.q{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:12px}ul{margin:6px 0 0;padding-left:20px}</style></head><body><h1>${esc(qz.title)}</h1><p><strong>Lớp:</strong> ${esc(cls.name)} · <strong>Môn:</strong> ${esc(qz.subject || state.quizSubject)}</p>${mcq.length ? `<h2>Phần 1: Trắc nghiệm</h2>${mcq.map((m, i) => `<div class="q"><strong>Câu ${i + 1}:</strong> ${esc(m.q)}<ul>${(m.options || []).map((o, oi) => `<li>${letters[oi]}. ${esc(o)}</li>`).join("")}</ul></div>`).join("")}` : ""}${tf.length ? `<h2>Phần 2: Đúng / Sai</h2>${tf.map((t, i) => `<div class="q"><strong>Câu ${i + 1}:</strong> ${esc(t.q)} (Đúng / Sai)</div>`).join("")}` : ""}${essay.length ? `<h2>Phần 3: Tự luận</h2>${essay.map((e, i) => `<div class="q"><strong>Câu ${i + 1}:</strong> ${esc(e.q)}</div>`).join("")}` : ""}</body></html>`;
+    const htmlDoc = `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(qz.title)}</title><style>body{font-family:"Segoe UI",Arial,sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#0f172a;line-height:1.6}h1{color:#0f766e}h2{border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-top:24px}.q{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:12px}ul{margin:6px 0 0;padding-left:20px}</style></head><body><h1>${esc(qz.title)}</h1><p><strong>Lớp:</strong> ${esc(cls.name)} · <strong>Môn:</strong> ${esc(qz.subject || state.quizSubject)}</p>${mcq.length ? `<h2>Phần 1: Trắc nghiệm</h2>${mcq.map((m, i) => `<div class="q"><strong>Câu ${i + 1}:</strong> ${esc(m.q)}<ul>${(m.options || []).map((o, oi) => `<li>${letters[oi]}. ${esc(o)}</li>`).join("")}</ul></div>`).join("")}` : ""}${tf.length ? `<h2>Phần 2: Đúng / Sai</h2>${tf.map((t, i) => `<div class="q"><strong>Câu ${i + 1}:</strong> ${esc(t.q)}</div>`).join("")}` : ""}${essay.length ? `<h2>Phần 3: Tự luận</h2>${essay.map((e, i) => `<div class="q"><strong>Câu ${i + 1}:</strong> ${esc(e.q)}</div>`).join("")}` : ""}</body></html>`;
     const blob = new Blob([htmlDoc], { type: "text/html;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -2451,6 +2563,26 @@ function renderQuizPlayer(ws, cls, qz) {
 
 function renderWarmupGame(ws, cls, qz) {
   stopWarmupGameTimer();
+  const tfGameQs = [];
+  (qz.quiz?.tf || []).forEach(t => {
+    if (Array.isArray(t.items) && t.items.length) {
+      t.items.forEach(sub => {
+        tfGameQs.push({
+          q: `[Đúng/Sai] ${t.q ? t.q + " — " : ""}${sub.text}`,
+          options: ["Đúng", "Sai"],
+          answer: sub.answer ? 0 : 1,
+          explain: sub.explain || "",
+        });
+      });
+    } else {
+      tfGameQs.push({
+        q: `[Đúng/Sai] ${t.q}`,
+        options: ["Đúng", "Sai"],
+        answer: t.answer ? 0 : 1,
+        explain: t.explain || "",
+      });
+    }
+  });
   const questions = [
     ...(qz.quiz?.mcq || []).map(m => ({
       q: m.q,
@@ -2458,12 +2590,7 @@ function renderWarmupGame(ws, cls, qz) {
       answer: Number(m.answer),
       explain: m.explain || "",
     })),
-    ...(qz.quiz?.tf || []).map(t => ({
-      q: `[Đúng/Sai] ${t.q}`,
-      options: ["Đúng", "Sai"],
-      answer: t.answer ? 0 : 1,
-      explain: t.explain || "",
-    })),
+    ...tfGameQs,
   ];
 
   if (!questions.length) {

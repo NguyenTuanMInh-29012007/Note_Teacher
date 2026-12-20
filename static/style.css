@@ -1369,6 +1369,204 @@ dialog.modal-map {
 .analysis-item.ok { border-left: 4px solid var(--success); background: #F0FDF4; }
 .analysis-item.bad { border-left: 4px solid var(--danger); background: #FEF2F2; }
 
+/* Stacked Math Fractions */
+.frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 3px;
+  line-height: 1.08;
+  font-size: 0.92em;
+  font-weight: 700;
+}
+.frac-num {
+  border-bottom: 1.6px solid currentColor;
+  padding: 0 4px 1px;
+}
+.frac-den {
+  padding: 1px 4px 0;
+}
+
+/* Exam Paper Layout & Sticky Question Navigator */
+.exam-layout {
+  display: grid;
+  grid-template-columns: 1fr 250px;
+  gap: 16px;
+  align-items: start;
+}
+.exam-nav-panel {
+  position: sticky;
+  top: 72px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: var(--shadow-sm);
+}
+.exam-nav-panel h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.qnav-legend {
+  display: flex;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.qnav-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  vertical-align: middle;
+  margin-right: 3px;
+}
+.qnav-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.qnav-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 7px 0;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  transition: background var(--transition), color var(--transition), border-color var(--transition);
+}
+.qnav-btn:hover { border-color: var(--primary); color: var(--primary-dark); }
+.qnav-btn.done {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.qnav-btn.correct {
+  background: var(--success);
+  border-color: var(--success);
+  color: #fff;
+}
+.qnav-btn.wrong {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.quiz-q-box {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--primary);
+  border-radius: 14px;
+  padding: 16px;
+  margin-bottom: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow 250ms ease;
+}
+.quiz-q-box.flash {
+  box-shadow: 0 0 0 3px var(--primary-border);
+}
+.quiz-q-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.quiz-q-badge {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  border: 1px solid var(--primary-border);
+  padding: 2px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+.quiz-opt-letter {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 800;
+  margin-right: 8px;
+  flex-shrink: 0;
+}
+.quiz-opt-btn {
+  display: flex;
+  align-items: center;
+}
+.quiz-opt-btn.selected .quiz-opt-letter {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+/* 4-Statement True/False Table */
+.tf-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.tf-table th, .tf-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13.5px;
+}
+.tf-table tr:last-child td { border-bottom: 0; }
+.tf-choice-cell { width: 140px; text-align: right; white-space: nowrap; }
+.tf-mini-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-2);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  margin-left: 4px;
+}
+.tf-mini-btn.selected { background: var(--primary); border-color: var(--primary); color: #fff; }
+.tf-mini-btn.correct { background: var(--success); border-color: var(--success); color: #fff; }
+.tf-mini-btn.wrong { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+/* Ruled Paper for Essay */
+.essay-lined {
+  width: 100%;
+  min-height: 150px;
+  line-height: 30px;
+  padding: 4px 12px;
+  font-size: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: #FFFFFF;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent,
+    transparent 29px,
+    #CBD5E1 29px,
+    #CBD5E1 30px
+  );
+  background-attachment: local;
+  resize: vertical;
+}
+
+@media (max-width: 900px) {
+  .exam-layout { grid-template-columns: 1fr; }
+  .exam-nav-panel { position: static; order: -1; }
+  .qnav-grid { grid-template-columns: repeat(8, 1fr); }
+}
+
 /* Fireworks Overlay */
 .fireworks-canvas {
   position: fixed;

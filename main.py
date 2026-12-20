@@ -1212,12 +1212,18 @@ async def generate_quiz(
         '    {"q": "Câu hỏi trắc nghiệm?", "options": ["Đáp án A", "Đáp án B", "Đáp án C", "Đáp án D"], "answer": 0, "explain": "Giải thích ngắn gọn"}\n'
         "  ],\n"
         '  "tf": [\n'
-        '    {"q": "Nhận định đúng hoặc sai?", "answer": true, "explain": "Giải thích ngắn gọn"}\n'
+        '    {"q": "Đề bài chung của câu Đúng/Sai?", "items": [\n'
+        '      {"label": "a", "text": "Mệnh đề ý a", "answer": true, "explain": "Giải thích ý a"},\n'
+        '      {"label": "b", "text": "Mệnh đề ý b", "answer": false, "explain": "Giải thích ý b"},\n'
+        '      {"label": "c", "text": "Mệnh đề ý c", "answer": true, "explain": "Giải thích ý c"},\n'
+        '      {"label": "d", "text": "Mệnh đề ý d", "answer": false, "explain": "Giải thích ý d"}\n'
+        '    ]}\n'
         "  ],\n"
         '  "essay": [\n'
         '    {"q": "Câu hỏi tự luận?", "sample_answer": "Hướng dẫn giải / đáp án gợi ý chi tiết"}\n'
         "  ]\n"
         "}\n"
+        "Lưu ý: mỗi phần tử trong 'tf' là 1 câu hỏi gồm 4 ý a, b, c, d (chuẩn đề thi mới). "
         f"{count_desc}\n"
     )
     if extracted_text:
