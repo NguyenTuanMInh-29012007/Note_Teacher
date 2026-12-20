@@ -2172,11 +2172,11 @@ function renderAnalysisItemsHtml(items) {
         .map(
           (it, idx) => `
         <div class="analysis-item ${it.isCorrect ? "ok" : "bad"}">
-          <div><strong>${it.isCorrect ? "✓ Đúng" : "✕ Sai"} · Câu ${idx + 1}:</strong> ${esc(it.q)}</div>
+          <div><strong>${it.isCorrect ? "✓ Đúng" : "✕ Sai"} · Câu ${idx + 1}:</strong> ${fmtMath(it.q)}</div>
           <div style="margin-top:4px;font-size:12px">
-            Bạn chọn: <strong>${esc(it.pickedText)}</strong> · Đáp án đúng: <strong style="color:var(--success)">${esc(it.correctText)}</strong>
+            Bạn chọn: <strong>${fmtMath(it.pickedText)}</strong> · Đáp án đúng: <strong style="color:var(--success)">${fmtMath(it.correctText)}</strong>
           </div>
-          ${it.explain ? `<div style="margin-top:3px;font-size:12px;color:var(--muted)">Giải thích: ${esc(it.explain)}</div>` : ""}
+          ${it.explain ? `<div style="margin-top:3px;font-size:12px;color:var(--muted)">Giải thích: ${fmtMath(it.explain)}</div>` : ""}
         </div>`
         )
         .join("")}
@@ -2951,7 +2951,7 @@ function renderWarmupGame(ws, cls, qz) {
             ? `
           <div class="game-card" style="margin-bottom:12px;padding:14px 16px">
             <div style="margin-bottom:6px"><span class="cute-badge">⚽ Sút Luân Lưu · Chọn góc gôn để sút! · ${esc(qz.subject || state.quizSubject)}</span></div>
-            <div class="game-q" style="margin-bottom:0">${esc(cur.q)}</div>
+            <div class="game-q" style="margin-bottom:0">${fmtMath(cur.q)}</div>
           </div>
           <div class="penalty-stage" id="penaltyStage">
             <div class="penalty-goal">
@@ -2959,7 +2959,7 @@ function renderWarmupGame(ws, cls, qz) {
                 .map(
                   (o, oi) => `
                 <button type="button" class="penalty-corner" data-gopt="${oi}">
-                  <span style="color:var(--primary-dark);margin-right:4px">${cornerLabels[oi] || oi + 1}.</span>${esc(o)}
+                  <span style="color:var(--primary-dark);margin-right:4px">${cornerLabels[oi] || oi + 1}.</span><span>${fmtMath(o)}</span>
                 </button>`
                 )
                 .join("")}
@@ -3003,7 +3003,7 @@ function renderWarmupGame(ws, cls, qz) {
               ? `
           <div class="game-card" style="margin-bottom:12px;padding:14px 16px">
             <div style="margin-bottom:6px"><span class="cute-badge">🚀 Phóng Tên Lửa Vũ Trụ · Chọn hành tinh đáp án để bay tới! · ${esc(qz.subject || state.quizSubject)}</span></div>
-            <div class="game-q" style="margin-bottom:0">${esc(cur.q)}</div>
+            <div class="game-q" style="margin-bottom:0">${fmtMath(cur.q)}</div>
           </div>
           <div class="space-stage" id="spaceStage">
             <div class="space-targets">
@@ -3012,7 +3012,7 @@ function renderWarmupGame(ws, cls, qz) {
                   (o, oi) => `
                 <button type="button" class="space-planet-btn" data-gopt="${oi}">
                   <span class="space-planet-icon">${planetIcons[oi] || "🌟"}</span>
-                  <span><strong>${cornerLabels[oi] || oi + 1}.</strong> ${esc(o)}</span>
+                  <span><strong>${cornerLabels[oi] || oi + 1}.</strong> ${fmtMath(o)}</span>
                 </button>`
                 )
                 .join("")}
@@ -3038,7 +3038,7 @@ function renderWarmupGame(ws, cls, qz) {
                 ? `
           <div class="game-card" style="margin-bottom:12px;padding:14px 16px">
             <div style="margin-bottom:6px"><span class="cute-badge">🎣 Câu Cá Đại Dương · Chọn chú cá mang đáp án đúng để thả câu! · ${esc(qz.subject || state.quizSubject)}</span></div>
-            <div class="game-q" style="margin-bottom:0">${esc(cur.q)}</div>
+            <div class="game-q" style="margin-bottom:0">${fmtMath(cur.q)}</div>
           </div>
           <div class="fishing-stage" id="fishingStage">
             <div class="fishing-boat-zone">
@@ -3058,7 +3058,7 @@ function renderWarmupGame(ws, cls, qz) {
                   (o, oi) => `
                 <button type="button" class="fish-target-btn" data-gopt="${oi}">
                   <span class="fish-target-icon">${fishIcons[oi] || "🐟"}</span>
-                  <span><strong>${cornerLabels[oi] || oi + 1}.</strong> ${esc(o)}</span>
+                  <span><strong>${cornerLabels[oi] || oi + 1}.</strong> ${fmtMath(o)}</span>
                 </button>`
                 )
                 .join("")}
@@ -3069,9 +3069,9 @@ function renderWarmupGame(ws, cls, qz) {
           <div id="mountainSceneWrap">${renderGameScene(correctCount, questions.length)}</div>
           <div class="game-card">
             <div style="margin-bottom:8px"><span class="cute-badge">${(GAME_MODES[gameType] || GAME_MODES.climb).icon} ${(GAME_MODES[gameType] || GAME_MODES.climb).name} · ${esc(qz.subject || state.quizSubject)}</span></div>
-            <div class="game-q">${esc(cur.q)}</div>
+            <div class="game-q">${fmtMath(cur.q)}</div>
             <div class="game-opts">
-              ${cur.options.map((o, oi) => `<button type="button" class="game-opt" data-gopt="${oi}">${esc(o)}</button>`).join("")}
+              ${cur.options.map((o, oi) => `<button type="button" class="game-opt" data-gopt="${oi}">${fmtMath(o)}</button>`).join("")}
             </div>
             <div id="gameFeedback" class="quiz-explain hidden" style="margin-top:12px"></div>
           </div>`
@@ -3097,34 +3097,6 @@ function renderWarmupGame(ws, cls, qz) {
         correctCount++;
         gained = 100 + streak * 25 + Math.max(0, timeLeft) * 3;
         xp += gained;
-      } else if (isSpace) {
-        const planetPos = [
-          { left: "26%", top: "24%", deg: "-32deg" },
-          { left: "74%", top: "24%", deg: "32deg" },
-          { left: "26%", top: "54%", deg: "-50deg" },
-          { left: "74%", top: "54%", deg: "50deg" },
-        ];
-        const rocketEl = $("#spaceRocket");
-        if (rocketEl && pickedIdx >= 0 && planetPos[pickedIdx]) {
-          const p = planetPos[pickedIdx];
-          rocketEl.style.left = p.left;
-          rocketEl.style.top = p.top;
-          rocketEl.style.transform = `translate(-50%, -50%) rotate(${p.deg}) scale(${isRight ? 1.08 : 0.9})`;
-        }
-      } else if (isFishing) {
-        const linePos = [
-          { left: "28%", height: "86px", deg: "18deg" },
-          { left: "72%", height: "86px", deg: "-18deg" },
-          { left: "28%", height: "152px", deg: "10deg" },
-          { left: "72%", height: "152px", deg: "-10deg" },
-        ];
-        const hookEl = $("#fishingLineHook");
-        if (hookEl && pickedIdx >= 0 && linePos[pickedIdx]) {
-          const lp = linePos[pickedIdx];
-          hookEl.style.left = lp.left;
-          hookEl.style.height = lp.height;
-          hookEl.style.transform = `rotate(${lp.deg})`;
-        }
       } else {
         streak = 0;
       }
@@ -3235,7 +3207,7 @@ function renderWarmupGame(ws, cls, qz) {
       const nextBtnText = idx + 1 < questions.length
         ? (isSoccer ? "Sút quả tiếp theo →" : isSpace ? "Phóng chặng tiếp →" : isFishing ? "Thả câu tiếp →" : "Chặng tiếp theo →")
         : "Xem kết quả & Bảng Xếp Hạng 🏆";
-      fb.innerHTML = `<strong>${isRight ? rightMsg : pickedIdx === -1 ? "⏰ Hết giờ rồi!" : wrongMsg}</strong> ${esc(cur.explain)} <div style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary" id="nextGameQBtn">${nextBtnText}</button></div>`;
+      fb.innerHTML = `<strong>${isRight ? rightMsg : pickedIdx === -1 ? "⏰ Hết giờ rồi!" : wrongMsg}</strong> ${fmtMath(cur.explain)} <div style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary" id="nextGameQBtn">${nextBtnText}</button></div>`;
       $("#nextGameQBtn").onclick = () => {
         idx++;
         drawQuestion();
