@@ -27,9 +27,11 @@ let state = {
   reportNote: "Học sinh tiếp thu bài tốt, cần duy trì làm bài tập về nhà đầy đủ.",
   quizClassId: null,
   quizSubject: "",
-  quizSubTab: "exams", // "exams" | "quizzes" | "history"
+  quizSubTab: "exams", // "exams" | "quizzes" | "materials" | "history"
   historyFilter: "all", // "all" | "exam" | "game"
   quizzes: [],
+  materials: [],
+  pendingMaterialId: null,
   quizAttempts: [],
   activeQuizId: null,
   quizMode: "list", // "list" | "play" | "game"
@@ -1573,15 +1575,18 @@ async function renderQuizTab() {
 
   try {
     const subjParam = encodeURIComponent(state.quizSubject);
-    const [quizzes, attempts] = await Promise.all([
+    const [quizzes, attempts, materials] = await Promise.all([
       api(`/api/quizzes?class_id=${cls.id}&subject=${subjParam}`),
       api(`/api/quiz-attempts?class_id=${cls.id}&subject=${subjParam}`),
+      api(`/api/materials?class_id=${cls.id}&subject=${subjParam}`),
     ]);
     state.quizzes = quizzes;
     state.quizAttempts = attempts;
+    state.materials = materials;
   } catch {
     state.quizzes = [];
     state.quizAttempts = [];
+    state.materials = [];
   }
   renderQuizWorkspace(cls);
 }
@@ -1636,13 +1641,16 @@ function renderQuizWorkspace(cls) {
     <div class="quiz-subtabs">
       <button type="button" class="quiz-subtab ${state.quizSubTab === "exams" ? "active" : ""}" data-qsub="exams">📝 Đề kiểm tra / Đề thi (${examDecks.length})</button>
       <button type="button" class="quiz-subtab ${state.quizSubTab === "quizzes" ? "active" : ""}" data-qsub="quizzes">✨ Kho Quiz &amp; Trò chơi (${quizDecks.length})</button>
+      <button type="button" class="quiz-subtab ${state.quizSubTab === "materials" ? "active" : ""}" data-qsub="materials">📚 Kho Tài liệu &amp; Sách (${state.materials.length})</button>
       <button type="button" class="quiz-subtab ${state.quizSubTab === "history" ? "active" : ""}" data-qsub="history">📊 Lịch sử bài làm &amp; Điểm (${state.quizAttempts.length})</button>
     </div>
 
     ${
       state.quizSubTab === "history"
         ? renderQuizHistoryPanel(cls)
-        : renderQuizDecksAndGeneratorHtml(cls, state.quizSubTab === "quizzes" ? "quiz" : "exam")
+        : state.quizSubTab === "materials"
+          ? renderMaterialsPanel(cls)
+          : renderQuizDecksAndGeneratorHtml(cls, state.quizSubTab === "quizzes" ? "quiz" : "exam")
     }
   `;
 
@@ -1652,6 +1660,11 @@ function renderQuizWorkspace(cls) {
       renderQuizWorkspace(cls);
     };
   });
+
+  if (state.quizSubTab === "materials") {
+    bindMaterialsEvents(cls);
+    return;
+  }
 
   if (state.quizSubTab === "history") {
     ws.querySelectorAll("[data-hfilter]").forEach(b => {
@@ -1692,6 +1705,176 @@ function renderQuizWorkspace(cls) {
   }
 
   bindQuizGeneratorEvents(cls, state.quizSubTab === "quizzes" ? "quiz" : "exam");
+}
+
+function renderMaterialsPanel(cls) {
+  return `
+    <form class="panel" id="materialUploadForm">
+      <div class="panel-head">
+        <div>
+          <h3>Lưu Tài liệu, Sách &amp; Đề gốc vào Kho — ${esc(cls.name)} · ${esc(state.quizSubject)}</h3>
+          <span style="font-size:12px;color:var(--muted)">Lưu một lần để dùng tạo nhiều đề khác nhau bất cứ lúc nào mà không cần kéo lại từ máy</span>
+        </div>
+      </div>
+
+      <div class="quiz-dropzone" id="matDropZone">
+        <input type="file" id="matFileInput" class="hidden" multiple accept=".txt,.md,.csv,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp">
+        <input type="file" id="matCameraInput" class="hidden" accept="image/*" capture="environment">
+        <strong>Kéo thả sách, PDF, file Word hoặc ảnh đề vào đây</strong>
+        <span>Hỗ trợ .pdf, .docx, .txt, .md, ảnh chụp trang sách / đề gốc</span>
+      </div>
+
+      <div class="upload-actions-row">
+        <button type="button" class="btn btn-sm btn-soft" id="matCameraBtn">📷 Chụp ảnh trang sách</button>
+      </div>
+      <div class="file-chips-list" id="matFileChips"></div>
+
+      <div class="quiz-gen-grid" style="grid-template-columns:1fr">
+        <label>Tên tài liệu / sách (tùy chọn, mặc định lấy tên file)
+          <input id="matTitleInput" placeholder="VD: Sách bài tập Toán 6 - Chương 5">
+        </label>
+      </div>
+
+      <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;color:var(--ink-2);margin-top:10px">
+        Hoặc dán văn bản / ghi chú tài liệu (tùy chọn)
+        <textarea id="matRawText" rows="3" placeholder="Dán nội dung sách, từ vựng hoặc đề cương cần lưu trữ..."></textarea>
+      </label>
+
+      <div style="display:flex;justify-content:flex-end;margin-top:12px">
+        <button type="submit" class="btn btn-primary" id="matUploadBtn">💾 Lưu vào Kho Tài liệu</button>
+      </div>
+    </form>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Kho Tài liệu &amp; Sách đã lưu (${state.materials.length})</h3>
+      </div>
+      ${
+        state.materials.length
+          ? `<div class="quiz-list-grid">
+              ${state.materials
+                .map(m => {
+                  const kb = m.file_size ? `${Math.max(1, Math.round(m.file_size / 1024))} KB` : "";
+                  return `
+                  <div class="quiz-card">
+                    <div>
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
+                        <span class="tag scheduled">${m.has_file ? "📎 PDF / Ảnh" : "📄 Văn bản"}</span>
+                        <span style="font-size:11px;color:var(--muted)">${kb}</span>
+                      </div>
+                      <h4>${esc(m.title)}</h4>
+                      <div class="quiz-card-meta" style="margin-top:4px">
+                        ${m.file_name ? `File: ${esc(m.file_name)}<br>` : ""}
+                        🕒 Lưu lúc: <strong>${esc(fmtDateTime(m.created_at))}</strong>
+                      </div>
+                    </div>
+                    <div class="quiz-card-actions">
+                      <button type="button" class="btn btn-sm btn-primary" data-mat-exam="${m.id}">📝 Tạo Đề thi mới</button>
+                      <button type="button" class="btn btn-sm btn-soft" data-mat-quiz="${m.id}">✨ Tạo Quiz mới</button>
+                      <button type="button" class="btn btn-sm btn-danger-ghost" data-del-mat="${m.id}">Xóa</button>
+                    </div>
+                  </div>`;
+                })
+                .join("")}
+            </div>`
+          : `<div class="empty-state">Chưa có tài liệu nào trong kho của môn ${esc(state.quizSubject)} lớp ${esc(cls.name)}.</div>`
+      }
+    </div>
+  `;
+}
+
+function bindMaterialsEvents(cls) {
+  let matFiles = [];
+  const renderMatChips = () => {
+    $("#matFileChips").innerHTML = matFiles
+      .map((f, i) => `<span class="file-chip"><span class="file-chip-icon">📚</span><span>${esc(f.name)}</span><button type="button" class="file-chip-rm" data-rm-mat="${i}">&times;</button></span>`)
+      .join("");
+  };
+  const addMatFiles = list => {
+    for (const f of list) {
+      if (!matFiles.some(x => x.name === f.name && x.size === f.size)) matFiles.push(f);
+    }
+    renderMatChips();
+  };
+
+  const dz = $("#matDropZone");
+  const fi = $("#matFileInput");
+  const cam = $("#matCameraInput");
+  dz.onclick = () => fi.click();
+  $("#matCameraBtn").onclick = () => cam.click();
+  fi.onchange = () => { if (fi.files?.length) addMatFiles(fi.files); fi.value = ""; };
+  cam.onchange = () => { if (cam.files?.length) addMatFiles(cam.files); cam.value = ""; };
+  dz.ondragover = e => { e.preventDefault(); dz.classList.add("dragover"); };
+  dz.ondragleave = () => dz.classList.remove("dragover");
+  dz.ondrop = e => { e.preventDefault(); dz.classList.remove("dragover"); if (e.dataTransfer.files?.length) addMatFiles(e.dataTransfer.files); };
+
+  $("#matFileChips").onclick = e => {
+    const rm = e.target.closest("[data-rm-mat]");
+    if (rm) { matFiles.splice(Number(rm.dataset.rmMat), 1); renderMatChips(); }
+  };
+
+  $("#materialUploadForm").onsubmit = async e => {
+    e.preventDefault();
+    const rawText = $("#matRawText").value.trim();
+    if (!matFiles.length && !rawText) {
+      toast("Vui lòng chọn file/ảnh hoặc nhập nội dung tài liệu.", "warn");
+      return;
+    }
+    const btn = $("#matUploadBtn");
+    btn.disabled = true;
+    btn.textContent = "Đang lưu vào kho...";
+    try {
+      const fd = new FormData();
+      fd.append("class_id", String(cls.id));
+      fd.append("subject", state.quizSubject);
+      fd.append("title", $("#matTitleInput").value.trim());
+      fd.append("raw_text", rawText);
+      for (const f of matFiles) {
+        fd.append("files", await compressImageFile(f));
+      }
+      const r = await fetch((typeof API_BASE !== "undefined" ? API_BASE : "") + "/api/materials", { method: "POST", body: fd });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        throw new Error(err.detail || "Không lưu được tài liệu");
+      }
+      toast("Đã lưu tài liệu vào Kho!");
+      state.materials = await api(`/api/materials?class_id=${cls.id}&subject=${encodeURIComponent(state.quizSubject)}`);
+      renderQuizWorkspace(cls);
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "💾 Lưu vào Kho Tài liệu";
+    }
+  };
+
+  const ws = $("#quizWorkspace");
+  ws.querySelectorAll("[data-mat-exam]").forEach(b => {
+    b.onclick = () => {
+      state.pendingMaterialId = Number(b.dataset.matExam);
+      state.quizSubTab = "exams";
+      renderQuizWorkspace(cls);
+      toast("Đã chọn tài liệu từ kho! Hãy chọn số câu rồi bấm Tạo Đề thi.");
+    };
+  });
+  ws.querySelectorAll("[data-mat-quiz]").forEach(b => {
+    b.onclick = () => {
+      state.pendingMaterialId = Number(b.dataset.matQuiz);
+      state.quizSubTab = "quizzes";
+      renderQuizWorkspace(cls);
+      toast("Đã chọn tài liệu từ kho! Hãy chọn số câu rồi bấm Tạo Quiz Cute.");
+    };
+  });
+  ws.querySelectorAll("[data-del-mat]").forEach(b => {
+    b.onclick = async () => {
+      if (confirm("Xóa tài liệu này khỏi kho?")) {
+        await api(`/api/materials/${b.dataset.delMat}`, { method: "DELETE" });
+        state.materials = state.materials.filter(x => x.id !== Number(b.dataset.delMat));
+        toast("Đã xóa tài liệu.");
+        renderQuizWorkspace(cls);
+      }
+    };
+  });
 }
 
 function renderQuizHistoryPanel(cls) {
@@ -1778,22 +1961,18 @@ function renderQuizDecksAndGeneratorHtml(cls, defaultMode = "exam") {
         <input type="file" id="quizCameraInput" class="hidden" accept="image/*" capture="environment">
         <input type="file" id="quizImageInput" class="hidden" multiple accept="image/*">
         <strong>Kéo thả nhiều file vào đây hoặc bấm để chọn từ thư mục</strong>
-        <span>Hỗ trợ .docx, .pdf, .txt, .md, hoặc ảnh chụp đề / bảng từ vựng</span>
+        <span>Hỗ trợ .docx, .pdf, .txt, .md, hoặc ảnh chụp đề / bảng từ vựng (tự động lưu vào Kho Tài liệu)</span>
       </div>
 
       <div class="upload-actions-row">
         <button type="button" class="btn btn-sm btn-soft" id="quizCameraBtn">📷 Chụp ảnh đề / từ vựng</button>
         <button type="button" class="btn btn-sm btn-ghost" id="quizImageBtn">🖼️ Gửi ảnh từ thư viện</button>
         ${
-          reusable.length
-            ? `<select id="quizReuseSelect" style="width:auto;max-width:280px;font-size:12px;font-weight:600">
-                <option value="">♻️ Dùng lại file cũ đã gửi...</option>
-                ${reusable
-                  .map(
-                    r =>
-                      `<option value="${r.id}">${esc(r.source_name || r.title)} (${(r.quiz?.mcq?.length || 0) + (r.quiz?.tf?.length || 0) + (r.quiz?.essay?.length || 0)} câu đã tạo)</option>`
-                  )
-                  .join("")}
+          state.materials.length || reusable.length
+            ? `<select id="quizReuseSelect" style="width:auto;max-width:310px;font-size:12px;font-weight:600">
+                <option value="">📚 Lấy từ Kho Tài liệu / Đề cũ...</option>
+                ${state.materials.map(m => `<option value="mat:${m.id}">📚 ${esc(m.title)}${m.file_name ? ` (${esc(m.file_name)})` : ""}</option>`).join("")}
+                ${reusable.map(r => `<option value="quiz:${r.id}">♻️ Đề cũ: ${esc(r.source_name || r.title)}</option>`).join("")}
               </select>`
             : ""
         }
@@ -1909,12 +2088,24 @@ function renderQuizDecksAndGeneratorHtml(cls, defaultMode = "exam") {
 function bindQuizGeneratorEvents(cls, defaultMode = "exam") {
   const ws = $("#quizWorkspace");
   let genMode = defaultMode;
-  let genScope = "full";
+  let genScope = state.pendingMaterialId ? "custom" : "full";
   let reuseQuizId = null;
+  let reuseMaterialId = state.pendingMaterialId || null;
+  state.pendingMaterialId = null;
 
   const renderChips = () => {
     let html = renderFileChipsHtml();
-    if (reuseQuizId) {
+    if (reuseMaterialId) {
+      const mat = state.materials.find(x => x.id === reuseMaterialId);
+      if (mat) {
+        html =
+          `<span class="file-chip" style="border-color:var(--primary);background:var(--primary-soft)">
+            <span class="file-chip-icon">📚</span>
+            <span>Từ kho: ${esc(mat.title)} (tạo câu mới không trùng)</span>
+            <button type="button" class="file-chip-rm" id="clearReuseBtn" aria-label="Bỏ chọn">&times;</button>
+          </span>` + html;
+      }
+    } else if (reuseQuizId) {
       const rq = state.quizzes.find(x => x.id === reuseQuizId);
       if (rq) {
         html =
@@ -1928,10 +2119,18 @@ function bindQuizGeneratorEvents(cls, defaultMode = "exam") {
     $("#quizFileChips").innerHTML = html;
     $("#clearReuseBtn")?.addEventListener("click", () => {
       reuseQuizId = null;
+      reuseMaterialId = null;
       if ($("#quizReuseSelect")) $("#quizReuseSelect").value = "";
       renderChips();
     });
   };
+
+  if (reuseMaterialId) {
+    if ($("#quizReuseSelect")) $("#quizReuseSelect").value = `mat:${reuseMaterialId}`;
+    $("#quizScopeSwitch").querySelectorAll("[data-gen-scope]").forEach(x => x.classList.toggle("active", x.dataset.genScope === "custom"));
+    $("#quizCustomCountsWrap").classList.remove("hidden");
+    renderChips();
+  }
 
   const addFiles = fileList => {
     for (const f of fileList) {
@@ -1943,7 +2142,11 @@ function bindQuizGeneratorEvents(cls, defaultMode = "exam") {
   };
 
   $("#quizReuseSelect")?.addEventListener("change", e => {
-    reuseQuizId = e.target.value ? Number(e.target.value) : null;
+    const val = e.target.value;
+    reuseQuizId = null;
+    reuseMaterialId = null;
+    if (val.startsWith("mat:")) reuseMaterialId = Number(val.slice(4));
+    else if (val.startsWith("quiz:")) reuseQuizId = Number(val.slice(5));
     renderChips();
   });
 
@@ -2032,8 +2235,8 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
   $("#quizGenForm").onsubmit = async e => {
     e.preventDefault();
     const rawText = $("#quizRawText").value.trim();
-    if (!selectedQuizFiles.length && !rawText && !reuseQuizId) {
-      toast("Vui lòng kéo thả file, chọn lại file cũ, chụp ảnh hoặc dán nội dung đề.", "warn");
+    if (!selectedQuizFiles.length && !rawText && !reuseQuizId && !reuseMaterialId) {
+      toast("Vui lòng kéo thả file, chọn tài liệu trong kho, chụp ảnh hoặc dán nội dung đề.", "warn");
       return;
     }
 
@@ -2053,6 +2256,7 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
       fd.append("custom_prompt", $("#quizCustomPrompt").value.trim());
       fd.append("raw_text", rawText);
       if (reuseQuizId) fd.append("reuse_quiz_id", String(reuseQuizId));
+      if (reuseMaterialId) fd.append("material_id", String(reuseMaterialId));
       fd.append("mcq_count", $("#quizMcqCount").value || "10");
       fd.append("tf_count", $("#quizTfCount").value || "4");
       fd.append("essay_count", $("#quizEssayCount").value || "2");
@@ -2076,6 +2280,7 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
       selectedQuizFiles = [];
       toast(`Đã tạo xong cho lớp ${cls.name} (${state.quizSubject})!`);
       state.quizzes.unshift(created);
+      api(`/api/materials?class_id=${cls.id}&subject=${encodeURIComponent(state.quizSubject)}`).then(m => { state.materials = m; }).catch(() => {});
       state.quizSubTab = created.mode === "quiz" ? "quizzes" : "exams";
       state.activeQuizId = created.id;
       state.quizMode = created.mode === "quiz" ? "game" : "play";
@@ -2105,7 +2310,8 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
   ws.querySelectorAll("[data-reuse-quiz]").forEach(b => {
     b.onclick = () => {
       reuseQuizId = Number(b.dataset.reuseQuiz);
-      if ($("#quizReuseSelect")) $("#quizReuseSelect").value = String(reuseQuizId);
+      reuseMaterialId = null;
+      if ($("#quizReuseSelect")) $("#quizReuseSelect").value = `quiz:${reuseQuizId}`;
       // Switch to custom count so user can pick e.g. 15 new questions right away
       genScope = "custom";
       $("#quizScopeSwitch").querySelectorAll("[data-gen-scope]").forEach(x => x.classList.toggle("active", x.dataset.genScope === "custom"));

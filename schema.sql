@@ -115,3 +115,19 @@ CREATE TABLE IF NOT EXISTS quiz_attempts (
   CONSTRAINT fk_attempts_class
     FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS materials (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  class_id INT NOT NULL,
+  subject VARCHAR(80) DEFAULT 'Chung',
+  title VARCHAR(200) NOT NULL,
+  file_name VARCHAR(255) DEFAULT '',
+  mime_type VARCHAR(100) DEFAULT '',
+  file_size INT DEFAULT 0,
+  extracted_text LONGTEXT,
+  file_b64 LONGTEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_materials_class (class_id),
+  CONSTRAINT fk_materials_class
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1071,6 +1071,98 @@ def _call_gemini_parts(
     raise HTTPException(503, last_err)
 
 
+@app.get("/api/materials")
+def list_materials(class_id: int, subject: str = ""):
+    with db() as c:
+        cols = "id, class_id, subject, title, file_name, mime_type, file_size, (extracted_text IS NOT NULL AND extracted_text != '') AS has_text, (file_b64 IS NOT NULL AND file_b64 != '') AS has_file, created_at"
+        if subject.strip():
+            rows = c.execute(
+                f"SELECT {cols} FROM materials WHERE class_id=%s AND subject=%s ORDER BY id DESC",
+                (class_id, subject.strip()),
+            ).fetchall()
+        else:
+            rows = c.execute(
+                f"SELECT {cols} FROM materials WHERE class_id=%s ORDER BY id DESC",
+                (class_id,),
+            ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["has_text"] = bool(d.get("has_text"))
+        d["has_file"] = bool(d.get("has_file"))
+        if d.get("created_at"):
+            d["created_at"] = str(d["created_at"])
+        out.append(d)
+    return out
+
+
+def _save_material_record(c, class_id: int, subject: str, title: str, file_name: str, mime_type: str, file_size: int, extracted_text: str, file_b64: str) -> int:
+    if file_name:
+        existing = c.execute(
+            "SELECT id FROM materials WHERE class_id=%s AND subject=%s AND file_name=%s AND file_size=%s LIMIT 1",
+            (class_id, subject[:80], file_name[:255], file_size),
+        ).fetchone()
+        if existing:
+            return existing["id"]
+    cur = c.execute(
+        """
+        INSERT INTO materials(class_id, subject, title, file_name, mime_type, file_size, extracted_text, file_b64)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+        """,
+        (class_id, subject[:80], title[:200], file_name[:255], mime_type[:100], file_size, extracted_text[:50000], file_b64),
+    )
+    return cur.lastrowid
+
+
+@app.post("/api/materials", status_code=201)
+async def upload_materials(
+    class_id: int = Form(...),
+    subject: str = Form("Chung"),
+    title: str = Form(""),
+    raw_text: str = Form(""),
+    files: List[UploadFile] = File(default=[]),
+):
+    with db() as c:
+        cls = c.execute("SELECT id, name, subject FROM classes WHERE id=%s", (class_id,)).fetchone()
+        if not cls:
+            raise HTTPException(404, "Lớp học không tồn tại")
+
+    clean_subject = subject.strip() or cls["subject"] or "Chung"
+    all_files = [f for f in (files or []) if f and f.filename]
+    saved_items = []
+
+    if not all_files and not raw_text.strip():
+        raise HTTPException(400, "Vui lòng chọn file/ảnh hoặc nhập nội dung tài liệu.")
+
+    for f in all_files:
+        raw_bytes = await f.read()
+        if len(raw_bytes) > 8 * 1024 * 1024:
+            raise HTTPException(400, f"File {f.filename} quá lớn (tối đa 8MB)")
+        parsed = _extract_upload_content(f.filename, raw_bytes)
+        ext_txt = parsed["text"] or ""
+        inline = parsed["inline"]
+        mime = inline["mime_type"] if inline else (f.content_type or "text/plain")
+        b64 = inline["data"] if inline else ""
+        mat_title = title.strip() or Path(f.filename).stem
+        with db() as c:
+            mid = _save_material_record(c, class_id, clean_subject, mat_title, f.filename, mime, len(raw_bytes), ext_txt, b64)
+        saved_items.append({"id": mid, "title": mat_title, "file_name": f.filename})
+
+    if raw_text.strip() and not all_files:
+        mat_title = title.strip() or f"Tài liệu {clean_subject}"
+        with db() as c:
+            mid = _save_material_record(c, class_id, clean_subject, mat_title, "", "text/plain", len(raw_text.encode("utf-8")), raw_text.strip(), "")
+        saved_items.append({"id": mid, "title": mat_title, "file_name": ""})
+
+    return {"saved": saved_items}
+
+
+@app.delete("/api/materials/{material_id}", status_code=204)
+def delete_material(material_id: int):
+    with db() as c:
+        c.execute("DELETE FROM materials WHERE id=%s", (material_id,))
+
+
 @app.get("/api/quizzes")
 def list_quizzes(class_id: int, subject: str = ""):
     with db() as c:
@@ -1111,6 +1203,7 @@ async def generate_quiz(
     custom_prompt: str = Form(""),
     raw_text: str = Form(""),
     reuse_quiz_id: Optional[int] = Form(None),
+    material_id: Optional[int] = Form(None),
     mcq_count: int = Form(10),
     tf_count: int = Form(4),
     essay_count: int = Form(2),
@@ -1125,7 +1218,32 @@ async def generate_quiz(
         reused_questions = []
         reused_source_name = ""
         reused_source_text = ""
-        if reuse_quiz_id:
+        reused_inline = None
+        if material_id:
+            mat = c.execute(
+                "SELECT title, file_name, mime_type, extracted_text, file_b64 FROM materials WHERE id=%s AND class_id=%s",
+                (material_id, class_id),
+            ).fetchone()
+            if not mat:
+                raise HTTPException(404, "Không tìm thấy tài liệu trong kho")
+            reused_source_name = mat.get("file_name") or mat.get("title") or ""
+            reused_source_text = mat.get("extracted_text") or ""
+            if mat.get("file_b64") and mat.get("mime_type"):
+                reused_inline = {"mime_type": mat["mime_type"], "data": mat["file_b64"]}
+            siblings = c.execute(
+                "SELECT quiz_json FROM quizzes WHERE class_id=%s AND source_name=%s AND source_name != '' ORDER BY id DESC LIMIT 6",
+                (class_id, reused_source_name),
+            ).fetchall()
+            for sb in siblings:
+                try:
+                    qj = json.loads(sb.get("quiz_json") or "{}")
+                    for k in ("mcq", "tf", "essay"):
+                        for it in qj.get(k) or []:
+                            if it.get("q"):
+                                reused_questions.append(it["q"])
+                except Exception:
+                    pass
+        elif reuse_quiz_id:
             prev = c.execute(
                 "SELECT source_name, source_text, quiz_json FROM quizzes WHERE id=%s AND class_id=%s",
                 (reuse_quiz_id, class_id),
@@ -1157,7 +1275,8 @@ async def generate_quiz(
     extracted_text = raw_text.strip()
     if reused_source_text:
         extracted_text = (reused_source_text + ("\n\n" + extracted_text if extracted_text else "")).strip()
-    inline_parts = []
+    inline_parts = [reused_inline] if reused_inline else []
+    clean_subject_pre = subject.strip() or cls["subject"] or "Chung"
 
     for f in all_files:
         source_names.append(f.filename)
@@ -1169,6 +1288,21 @@ async def generate_quiz(
             extracted_text = (extracted_text + f"\n\n--- FILE: {f.filename} ---\n" + parsed["text"]).strip()
         if parsed["inline"]:
             inline_parts.append(parsed["inline"])
+        # Auto-save uploaded file into materials library for reuse
+        with db() as c:
+            mime = parsed["inline"]["mime_type"] if parsed["inline"] else (f.content_type or "text/plain")
+            b64 = parsed["inline"]["data"] if parsed["inline"] else ""
+            _save_material_record(
+                c,
+                class_id,
+                clean_subject_pre,
+                Path(f.filename).stem,
+                f.filename,
+                mime,
+                len(raw_bytes),
+                parsed["text"] or "",
+                b64,
+            )
 
     if not extracted_text and not inline_parts:
         raise HTTPException(400, "Vui lòng kéo thả file/ảnh đề bài, chọn lại file cũ hoặc dán nội dung đề.")
