@@ -2743,7 +2743,8 @@ function renderWarmupGame(ws, cls, qz) {
   const tfGameQs = [];
   (qz.quiz?.tf || []).forEach(t => {
     if (Array.isArray(t.items) && t.items.length) {
-      t.items.forEach(sub => {
+      const subs = qz.mode === "quiz" ? [t.items[0]] : t.items;
+      subs.forEach(sub => {
         tfGameQs.push({
           q: `[Đúng/Sai] ${t.q ? t.q + " — " : ""}${sub.text}`,
           options: ["Đúng", "Sai"],

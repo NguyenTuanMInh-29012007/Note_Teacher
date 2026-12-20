@@ -1351,6 +1351,26 @@ async def generate_quiz(
             f"{listed}\n"
         )
 
+    if clean_mode == "exam":
+        tf_schema = (
+            '  "tf": [\n'
+            '    {"q": "Đề bài chung của câu Đúng/Sai?", "items": [\n'
+            '      {"label": "a", "text": "Mệnh đề ý a", "answer": true, "explain": "Giải thích ý a"},\n'
+            '      {"label": "b", "text": "Mệnh đề ý b", "answer": false, "explain": "Giải thích ý b"},\n'
+            '      {"label": "c", "text": "Mệnh đề ý c", "answer": true, "explain": "Giải thích ý c"},\n'
+            '      {"label": "d", "text": "Mệnh đề ý d", "answer": false, "explain": "Giải thích ý d"}\n'
+            '    ]}\n'
+            "  ],\n"
+        )
+        tf_note = "Lưu ý: mỗi phần tử trong 'tf' là 1 câu hỏi gồm 4 ý a, b, c, d (chuẩn đề thi mới). "
+    else:
+        tf_schema = (
+            '  "tf": [\n'
+            '    {"q": "Nhận định Đúng/Sai ngắn gọn?", "answer": true, "explain": "Giải thích ngắn gọn"}\n'
+            "  ],\n"
+        )
+        tf_note = "Lưu ý: mỗi phần tử trong 'tf' là ĐÚNG 1 câu nhận định Đúng/Sai độc lập (chỉ gồm q, answer, explain; KHÔNG chia thành 4 ý a, b, c, d). "
+
     prompt = (
         f"Bạn là trợ lý giáo viên/gia sư cho lớp '{cls['name']}' (môn: {clean_subject}). "
         f"{mode_desc}{user_req}{avoid_dup}\n"
@@ -1359,19 +1379,12 @@ async def generate_quiz(
         '  "mcq": [\n'
         '    {"q": "Câu hỏi trắc nghiệm?", "options": ["Đáp án A", "Đáp án B", "Đáp án C", "Đáp án D"], "answer": 0, "explain": "Giải thích ngắn gọn"}\n'
         "  ],\n"
-        '  "tf": [\n'
-        '    {"q": "Đề bài chung của câu Đúng/Sai?", "items": [\n'
-        '      {"label": "a", "text": "Mệnh đề ý a", "answer": true, "explain": "Giải thích ý a"},\n'
-        '      {"label": "b", "text": "Mệnh đề ý b", "answer": false, "explain": "Giải thích ý b"},\n'
-        '      {"label": "c", "text": "Mệnh đề ý c", "answer": true, "explain": "Giải thích ý c"},\n'
-        '      {"label": "d", "text": "Mệnh đề ý d", "answer": false, "explain": "Giải thích ý d"}\n'
-        '    ]}\n'
-        "  ],\n"
+        f"{tf_schema}"
         '  "essay": [\n'
         '    {"q": "Câu hỏi tự luận?", "sample_answer": "Hướng dẫn giải / đáp án gợi ý chi tiết"}\n'
         "  ]\n"
         "}\n"
-        "Lưu ý: mỗi phần tử trong 'tf' là 1 câu hỏi gồm 4 ý a, b, c, d (chuẩn đề thi mới). "
+        f"{tf_note}"
         f"{count_desc}\n"
     )
     if extracted_text:
@@ -1391,10 +1404,42 @@ async def generate_quiz(
     except json.JSONDecodeError:
         raise HTTPException(502, "Không phân tích được JSON bộ đề từ AI, vui lòng thử lại.")
 
+    raw_mcq = quiz_obj.get("mcq") if isinstance(quiz_obj.get("mcq"), list) else []
+    raw_tf = quiz_obj.get("tf") if isinstance(quiz_obj.get("tf"), list) else []
+    raw_essay = quiz_obj.get("essay") if isinstance(quiz_obj.get("essay"), list) else []
+
+    if clean_mode == "quiz":
+        flat_tf = []
+        for item in raw_tf:
+            if not isinstance(item, dict):
+                continue
+            if isinstance(item.get("items"), list) and item["items"]:
+                stem = (item.get("q") or "").strip()
+                for sub in item["items"]:
+                    if isinstance(sub, dict):
+                        text = (sub.get("text") or "").strip()
+                        flat_tf.append({
+                            "q": f"{stem} — {text}".strip(" —") if stem else text,
+                            "answer": bool(sub.get("answer")),
+                            "explain": sub.get("explain") or "",
+                        })
+            else:
+                flat_tf.append({
+                    "q": (item.get("q") or "").strip(),
+                    "answer": bool(item.get("answer")),
+                    "explain": item.get("explain") or "",
+                })
+        raw_tf = flat_tf
+
+    if clean_scope == "custom":
+        raw_mcq = raw_mcq[:mcq_n]
+        raw_tf = raw_tf[:tf_n]
+        raw_essay = raw_essay[:essay_n]
+
     normalized = {
-        "mcq": quiz_obj.get("mcq") if isinstance(quiz_obj.get("mcq"), list) else [],
-        "tf": quiz_obj.get("tf") if isinstance(quiz_obj.get("tf"), list) else [],
-        "essay": quiz_obj.get("essay") if isinstance(quiz_obj.get("essay"), list) else [],
+        "mcq": raw_mcq,
+        "tf": raw_tf,
+        "essay": raw_essay,
     }
 
     with db() as c:
