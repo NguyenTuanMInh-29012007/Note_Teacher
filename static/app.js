@@ -2731,11 +2731,38 @@ function renderWarmupGame(ws, cls, qz) {
                 )
                 .join("")}
             </div>
-            <div class="penalty-keeper" id="penaltyKeeper">🧤</div>
+            <div class="penalty-keeper" id="penaltyKeeper" aria-hidden="true">
+              <svg viewBox="0 0 100 110" width="82" height="92">
+                <circle cx="50" cy="18" r="11" fill="#FDBA74"/>
+                <path d="M40,14 Q50,4 60,14 Q58,9 50,9 Q42,9 40,14 Z" fill="#7C2D12"/>
+                <path d="M36,30 L64,30 L60,64 L40,64 Z" fill="#F59E0B" stroke="#D97706" stroke-width="2"/>
+                <text x="50" y="52" text-anchor="middle" fill="#fff" font-size="14" font-weight="800">1</text>
+                <path d="M36,32 L12,18" stroke="#F59E0B" stroke-width="8" stroke-linecap="round"/>
+                <path d="M64,32 L88,18" stroke="#F59E0B" stroke-width="8" stroke-linecap="round"/>
+                <circle cx="10" cy="16" r="7" fill="#1E293B" stroke="#FDE047" stroke-width="2"/>
+                <circle cx="90" cy="16" r="7" fill="#1E293B" stroke="#FDE047" stroke-width="2"/>
+                <path d="M40,64 L32,88" stroke="#1E293B" stroke-width="9" stroke-linecap="round"/>
+                <path d="M60,64 L68,88" stroke="#1E293B" stroke-width="9" stroke-linecap="round"/>
+                <path d="M32,88 L28,100" stroke="#F59E0B" stroke-width="7" stroke-linecap="round"/>
+                <path d="M68,88 L72,100" stroke="#F59E0B" stroke-width="7" stroke-linecap="round"/>
+                <ellipse cx="26" cy="103" rx="7" ry="4" fill="#111827"/>
+                <ellipse cx="74" cy="103" rx="7" ry="4" fill="#111827"/>
+              </svg>
+            </div>
             <div class="penalty-ball" id="penaltyBall">⚽</div>
             <div class="penalty-spot">
-              <div class="penalty-player-emoji">${mascot}</div>
-              <div class="penalty-player-tag">${esc(playerName)} · ${correctCount} bàn thắng</div>
+              <svg class="penalty-striker" id="penaltyStriker" viewBox="0 0 80 95" aria-hidden="true">
+                <circle cx="40" cy="15" r="10" fill="#FDBA74"/>
+                <path d="M31,12 Q40,3 49,12 Z" fill="#0F172A"/>
+                <path d="M28,27 L52,27 L49,56 L31,56 Z" fill="#0D9488"/>
+                <path d="M28,30 L16,44" stroke="#0D9488" stroke-width="7" stroke-linecap="round"/>
+                <path d="M52,30 L64,44" stroke="#0D9488" stroke-width="7" stroke-linecap="round"/>
+                <path d="M34,56 L28,82" stroke="#1E293B" stroke-width="8" stroke-linecap="round"/>
+                <path d="M46,56 L54,82" stroke="#1E293B" stroke-width="8" stroke-linecap="round"/>
+                <ellipse cx="27" cy="86" rx="6" ry="3.5" fill="#111827"/>
+                <ellipse cx="55" cy="86" rx="6" ry="3.5" fill="#111827"/>
+              </svg>
+              <div class="penalty-player-tag">${mascot} ${esc(playerName)} · ${correctCount} bàn thắng</div>
             </div>
           </div>
           <div id="gameFeedback" class="quiz-explain hidden" style="margin-top:8px"></div>`
@@ -2784,12 +2811,14 @@ function renderWarmupGame(ws, cls, qz) {
         ];
         const ballEl = $("#penaltyBall");
         const keeperEl = $("#penaltyKeeper");
+        const strikerEl = $("#penaltyStriker");
+        if (strikerEl) strikerEl.classList.add("kicking");
         if (pickedIdx >= 0 && cornerPos[pickedIdx]) {
           const target = cornerPos[pickedIdx];
           if (ballEl) {
             ballEl.style.left = target.left;
             ballEl.style.top = target.top;
-            ballEl.style.transform = "translate(-50%, -50%) scale(0.85)";
+            ballEl.style.transform = "translate(-50%, -50%) scale(0.85) rotate(360deg)";
           }
           let keeperIdx = pickedIdx;
           if (isRight) {
@@ -2800,9 +2829,10 @@ function renderWarmupGame(ws, cls, qz) {
           }
           const kPos = cornerPos[keeperIdx] || cornerPos[0];
           if (keeperEl) {
+            keeperEl.classList.remove("diving-left", "diving-right");
+            keeperEl.classList.add(keeperIdx % 2 === 0 ? "diving-left" : "diving-right");
             keeperEl.style.left = kPos.left;
             keeperEl.style.top = kPos.top;
-            keeperEl.style.transform = `translate(-50%, -50%) rotate(${keeperIdx % 2 === 0 ? "-22deg" : "22deg"})`;
           }
         }
       } else {
