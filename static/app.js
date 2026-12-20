@@ -1829,8 +1829,8 @@ function renderQuizDecksAndGeneratorHtml(cls, defaultMode = "exam") {
         <label>${isQuizSection ? "Ngày ôn tập" : "Ngày làm đề (dự kiến)"}
           <input id="quizTargetDate" type="date" value="${today}">
         </label>
-        <label id="quizTimeWrap" class="${isQuizSection ? "hidden" : ""}">Thời gian thi (phút, 0 = KGH)
-          <input id="quizTimeLimit" type="number" min="0" max="180" value="45">
+        <label id="quizTimeWrap">Thời gian làm bài (phút, 0 = KGH)
+          <input id="quizTimeLimit" type="number" min="0" max="180" value="${isQuizSection ? 15 : 45}">
         </label>
       </div>
 
@@ -1980,7 +1980,6 @@ function bindQuizGeneratorEvents(cls, defaultMode = "exam") {
     if (!btn) return;
     genMode = btn.dataset.genMode;
     $("#quizModeSwitch").querySelectorAll("[data-gen-mode]").forEach(b => b.classList.toggle("active", b === btn));
-    $("#quizTimeWrap").classList.toggle("hidden", genMode !== "exam");
   });
 
   $("#quizScopeSwitch").addEventListener("click", e => {
@@ -2005,35 +2004,7 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
         if (width >= height) {
           height = Math.round((height * maxDim) / width);
           width = maxDim;
-        } else if (isSpace) {
-        const planetPos = [
-          { left: "26%", top: "24%", deg: "-32deg" },
-          { left: "74%", top: "24%", deg: "32deg" },
-          { left: "26%", top: "54%", deg: "-50deg" },
-          { left: "74%", top: "54%", deg: "50deg" },
-        ];
-        const rocketEl = $("#spaceRocket");
-        if (rocketEl && pickedIdx >= 0 && planetPos[pickedIdx]) {
-          const p = planetPos[pickedIdx];
-          rocketEl.style.left = p.left;
-          rocketEl.style.top = p.top;
-          rocketEl.style.transform = `translate(-50%, -50%) rotate(${p.deg}) scale(${isRight ? 1.08 : 0.9})`;
-        }
-      } else if (isFishing) {
-        const linePos = [
-          { left: "28%", height: "86px", deg: "18deg" },
-          { left: "72%", height: "86px", deg: "-18deg" },
-          { left: "28%", height: "152px", deg: "10deg" },
-          { left: "72%", height: "152px", deg: "-10deg" },
-        ];
-        const hookEl = $("#fishingLineHook");
-        if (hookEl && pickedIdx >= 0 && linePos[pickedIdx]) {
-          const lp = linePos[pickedIdx];
-          hookEl.style.left = lp.left;
-          hookEl.style.height = lp.height;
-          hookEl.style.transform = `rotate(${lp.deg})`;
-        }
-      } else {
+        } else {
           width = Math.round((width * maxDim) / height);
           height = maxDim;
         }
@@ -2078,7 +2049,7 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
       fd.append("mode", genMode);
       fd.append("target_date", $("#quizTargetDate").value || todayIso());
       fd.append("scope", genScope);
-      fd.append("time_limit_min", genMode === "exam" ? ($("#quizTimeLimit").value || "45") : "0");
+      fd.append("time_limit_min", $("#quizTimeLimit").value || (genMode === "quiz" ? "15" : "45"));
       fd.append("custom_prompt", $("#quizCustomPrompt").value.trim());
       fd.append("raw_text", rawText);
       if (reuseQuizId) fd.append("reuse_quiz_id", String(reuseQuizId));
@@ -2617,10 +2588,12 @@ function renderWarmupGame(ws, cls, qz) {
   let xp = 0;
   let streak = 0;
   let correctCount = 0;
-  let timeLeft = 20;
+  let totalLimitMin = Number(qz.time_limit_min) > 0 ? Number(qz.time_limit_min) : 10;
+  let totalClockSec = 0;
   let locked = false;
   let startedAt = Date.now();
   const analysisItems = [];
+  const fmtGameClock = sec => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
 
   const getLevelInfo = totalXp => {
     const level = Math.floor(totalXp / 300) + 1;
@@ -2753,10 +2726,16 @@ function renderWarmupGame(ws, cls, qz) {
                 .join("")}
             </div>
 
-            <label style="font-size:12px;font-weight:700;color:var(--ink-2);display:block;margin-bottom:8px">
-              Tên người chơi / Học sinh
-              <input id="gamePlayerInput" value="${esc(playerName)}" placeholder="Nhập tên học sinh..." style="margin-top:4px">
-            </label>
+            <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:8px;margin-bottom:8px">
+              <label style="font-size:12px;font-weight:700;color:var(--ink-2);display:block">
+                Tên người chơi / Học sinh
+                <input id="gamePlayerInput" value="${esc(playerName)}" placeholder="Nhập tên học sinh..." style="margin-top:4px">
+              </label>
+              <label style="font-size:12px;font-weight:700;color:var(--ink-2);display:block">
+                Thời gian cả bài (phút, 0 = KGH)
+                <input id="gameTimeLimitInput" type="number" min="0" max="180" value="${totalLimitMin}" style="margin-top:4px">
+              </label>
+            </div>
             <div style="font-size:12px;font-weight:700;color:var(--ink-2);margin-bottom:6px">Chọn nhân vật</div>
             <div style="display:flex;gap:8px;justify-content:center" id="mascotPicker">
               ${MASCOTS.map(
@@ -2802,9 +2781,32 @@ function renderWarmupGame(ws, cls, qz) {
     $("#startClimbBtn").onclick = () => {
       playerName = $("#gamePlayerInput").value.trim() || cls.student || "Học sinh";
       localStorage.setItem("nt_player", playerName);
+      totalLimitMin = Math.max(0, Math.min(180, Number($("#gameTimeLimitInput").value) || 0));
+      totalClockSec = totalLimitMin > 0 ? totalLimitMin * 60 : 0;
       startedAt = Date.now();
+      startTotalQuizClock();
       drawQuestion();
     };
+  }
+
+  function startTotalQuizClock() {
+    stopWarmupGameTimer();
+    gameTimerId = setInterval(() => {
+      if (totalLimitMin > 0) {
+        totalClockSec--;
+        const tp = $("#gameTimerPill");
+        if (tp) tp.textContent = `⏱ ${fmtGameClock(Math.max(0, totalClockSec))}`;
+        if (totalClockSec <= 0) {
+          stopWarmupGameTimer();
+          toast("Đã hết thời gian làm bài Quiz!", "warn");
+          finishGame();
+        }
+      } else {
+        totalClockSec++;
+        const tp = $("#gameTimerPill");
+        if (tp) tp.textContent = `⏱ ${fmtGameClock(totalClockSec)}`;
+      }
+    }, 1000);
   }
 
   async function finishGame() {
@@ -2913,14 +2915,13 @@ function renderWarmupGame(ws, cls, qz) {
   }
 
   function drawQuestion() {
-    stopWarmupGameTimer();
     if (idx >= questions.length) {
+      stopWarmupGameTimer();
       finishGame();
       return;
     }
 
     const cur = questions[idx];
-    timeLeft = 20;
     locked = false;
     const lv = getLevelInfo(xp);
 
@@ -2937,7 +2938,7 @@ function renderWarmupGame(ws, cls, qz) {
           <span class="game-pill">🌟 Câu ${idx + 1}/${questions.length}</span>
           <span class="game-pill">✨ ${xp} EXP (Lv.${lv.level})</span>
           <span class="game-pill">🔥 Chuỗi: x${streak}</span>
-          <span class="game-pill" id="gameTimerPill">⏱ ${timeLeft}s</span>
+          <span class="game-pill" id="gameTimerPill">⏱ ${fmtGameClock(totalClockSec)}</span>
           <button type="button" class="btn btn-sm btn-ghost" id="quitGameBtn" style="background:rgba(255,255,255,0.2);color:#fff;border-color:transparent">Thoát</button>
         </div>
         <div class="xp-bar-wrap">
@@ -3088,14 +3089,13 @@ function renderWarmupGame(ws, cls, qz) {
     const handlePick = pickedIdx => {
       if (locked) return;
       locked = true;
-      stopWarmupGameTimer();
 
       const isRight = pickedIdx === cur.answer;
       let gained = 0;
       if (isRight) {
         streak++;
         correctCount++;
-        gained = 100 + streak * 25 + Math.max(0, timeLeft) * 3;
+        gained = 100 + streak * 25;
         xp += gained;
       } else {
         streak = 0;
@@ -3217,13 +3217,6 @@ function renderWarmupGame(ws, cls, qz) {
     ws.querySelectorAll("[data-gopt]").forEach(b => {
       b.onclick = () => handlePick(Number(b.dataset.gopt));
     });
-
-    gameTimerId = setInterval(() => {
-      timeLeft--;
-      const tp = $("#gameTimerPill");
-      if (tp) tp.textContent = `⏱ ${timeLeft}s`;
-      if (timeLeft <= 0) handlePick(-1);
-    }, 1000);
   }
 
   showStartScreen();
