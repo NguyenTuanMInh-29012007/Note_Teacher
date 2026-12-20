@@ -2373,9 +2373,16 @@ function renderWarmupGame(ws, cls, qz) {
     return;
   }
 
+  const GAME_MODES = {
+    climb: { icon: "🏔️", name: "Leo Núi Tri Thức", desc: "Leo lên đỉnh núi cắm cờ chiến thắng" },
+    soccer: { icon: "⚽", name: "Đá Bóng Sút Phạt", desc: "Trả lời đúng để sút tung lưới thủ môn" },
+    space: { icon: "🚀", name: "Phóng Tên Lửa Vũ Trụ", desc: "Bay xuyên không gian chinh phục hành tinh" },
+    fishing: { icon: "🎣", name: "Câu Cá Đại Dương", desc: "Thả câu săn cá vàng & kho báu tri thức" },
+  };
   const MASCOTS = ["🦊", "🐰", "🐼", "🐱", "🐸"];
   let playerName = localStorage.getItem("nt_player") || cls.student || "Học sinh";
   let mascot = localStorage.getItem("nt_mascot") || "🦊";
+  let gameType = localStorage.getItem("nt_gametype") || "climb";
 
   let idx = 0;
   let xp = 0;
@@ -2392,9 +2399,81 @@ function renderWarmupGame(ws, cls, qz) {
     return { level, pct: Math.round((inLevel / 300) * 100), nextXp: level * 300 };
   };
 
-  const renderMountainScene = (stepIdx, totalSteps, gainedXpText = "") => {
+  const renderGameScene = (stepIdx, totalSteps, gainedXpText = "", outcome = "") => {
     const progress = totalSteps > 0 ? Math.min(1, stepIdx / totalSteps) : 0;
-    // Climber moves along mountain slope from bottom-left (12%, 18%) to summit (78%, 74%)
+
+    if (gameType === "soccer") {
+      // Ball shoots toward goal when outcome === "goal", or saved when outcome === "miss"
+      const ballLeft = outcome === "goal" ? 79 : outcome === "miss" ? 66 : 22;
+      const ballBottom = outcome === "goal" ? 44 : outcome === "miss" ? 36 : 24;
+      const keeperLeft = outcome === "goal" ? 84 : 74;
+      const keeperBottom = outcome === "goal" ? 26 : 38;
+      return `
+        <div class="climb-scene soccer">
+          <svg class="climb-svg" viewBox="0 0 800 180" preserveAspectRatio="none" aria-hidden="true">
+            <circle cx="90" cy="36" r="18" fill="#FDE047" opacity="0.9"/>
+            <ellipse cx="320" cy="30" rx="34" ry="11" fill="#fff" opacity="0.8"/>
+            <rect x="610" y="54" width="130" height="82" fill="rgba(255,255,255,0.2)" stroke="#FFFFFF" stroke-width="5"/>
+            <line x1="640" y1="54" x2="640" y2="136" stroke="rgba(255,255,255,0.45)" stroke-width="2"/>
+            <line x1="675" y1="54" x2="675" y2="136" stroke="rgba(255,255,255,0.45)" stroke-width="2"/>
+            <line x1="710" y1="54" x2="710" y2="136" stroke="rgba(255,255,255,0.45)" stroke-width="2"/>
+            <line x1="610" y1="95" x2="740" y2="95" stroke="rgba(255,255,255,0.45)" stroke-width="2"/>
+            <circle cx="176" cy="136" r="5" fill="#fff"/>
+          </svg>
+          <div class="climb-avatar" style="left:16%;bottom:18%">
+            <span class="climb-avatar-emoji">${mascot}</span>
+            <span class="climb-avatar-tag">${esc(playerName)} · ${stepIdx} bàn</span>
+          </div>
+          <div class="soccer-ball" style="left:${ballLeft}%;bottom:${ballBottom}%">⚽</div>
+          <div class="soccer-keeper" style="left:${keeperLeft}%;bottom:${keeperBottom}%">🧤</div>
+          ${gainedXpText ? `<div class="xp-float" style="left:65%;bottom:55%">${esc(gainedXpText)}</div>` : ""}
+        </div>`;
+    }
+
+    if (gameType === "space") {
+      const leftPct = 14 + progress * 68;
+      const bottomPct = 22 + progress * 50;
+      return `
+        <div class="climb-scene space">
+          <svg class="climb-svg" viewBox="0 0 800 180" preserveAspectRatio="none" aria-hidden="true">
+            <circle cx="120" cy="40" r="2" fill="#fff"/><circle cx="210" cy="80" r="2.5" fill="#FDE047"/>
+            <circle cx="340" cy="30" r="2" fill="#fff"/><circle cx="460" cy="95" r="2" fill="#93C5FD"/>
+            <circle cx="560" cy="45" r="2.5" fill="#fff"/><circle cx="710" cy="110" r="2" fill="#F9A8D4"/>
+            <circle cx="80" cy="145" r="34" fill="#2563EB"/><path d="M62,135 Q85,120 100,145 Q80,165 62,135 Z" fill="#22C55E"/>
+            <circle cx="670" cy="48" r="28" fill="#F59E0B"/>
+            <ellipse cx="670" cy="48" rx="46" ry="10" fill="none" stroke="#FDE047" stroke-width="4"/>
+            <path d="M105,135 Q390,95 650,50" fill="none" stroke="rgba(253,224,71,0.45)" stroke-width="4" stroke-dasharray="8 8"/>
+          </svg>
+          <div class="climb-avatar" style="left:${leftPct}%;bottom:${bottomPct}%">
+            <span class="climb-avatar-emoji">🚀</span>
+            <span class="climb-avatar-tag">${mascot} ${esc(playerName)}</span>
+          </div>
+          ${gainedXpText ? `<div class="xp-float" style="left:${leftPct}%;bottom:${bottomPct + 18}%">${esc(gainedXpText)}</div>` : ""}
+        </div>`;
+    }
+
+    if (gameType === "fishing") {
+      const boatLeft = 18 + progress * 56;
+      const catches = ["🐠", "🐡", "🦀", "🐙", "💎"];
+      const caughtIcon = outcome === "goal" ? catches[stepIdx % catches.length] : "";
+      return `
+        <div class="climb-scene fishing">
+          <svg class="climb-svg" viewBox="0 0 800 180" preserveAspectRatio="none" aria-hidden="true">
+            <circle cx="720" cy="36" r="20" fill="#F59E0B" opacity="0.9"/>
+            <path d="M0,66 Q60,56 120,66 T240,66 T360,66 T480,66 T600,66 T720,66 T800,66 L800,180 L0,180 Z" fill="rgba(14,165,233,0.35)"/>
+          </svg>
+          <div class="fish-item" style="left:28%;bottom:18%">🐠</div>
+          <div class="fish-item" style="left:52%;bottom:12%;animation-delay:0.8s">🐙</div>
+          <div class="fish-item" style="left:74%;bottom:20%;animation-delay:1.5s">💎</div>
+          <div class="climb-avatar" style="left:${boatLeft}%;bottom:54%">
+            <span class="climb-avatar-emoji">${mascot}⛵</span>
+            <span class="climb-avatar-tag">${esc(playerName)} · ${stepIdx} cá</span>
+          </div>
+          ${caughtIcon ? `<div class="xp-float" style="left:${boatLeft}%;bottom:74%">${caughtIcon} ${esc(gainedXpText)}</div>` : gainedXpText ? `<div class="xp-float" style="left:${boatLeft}%;bottom:74%">${esc(gainedXpText)}</div>` : ""}
+        </div>`;
+    }
+
+    // Default: climb
     const leftPct = 12 + progress * 66;
     const bottomPct = 16 + progress * 56;
     return `
@@ -2420,33 +2499,60 @@ function renderWarmupGame(ws, cls, qz) {
   };
 
   function showStartScreen() {
+    const gm = GAME_MODES[gameType] || GAME_MODES.climb;
     ws.innerHTML = `
       <div class="game-stage cute">
-        ${renderMountainScene(0, questions.length)}
+        <div id="startSceneWrap">${renderGameScene(0, questions.length)}</div>
         <div class="game-card" style="text-align:center">
-          <span class="cute-badge">🏔️ Trò chơi Leo Núi Tri Thức · ${esc(qz.subject || state.quizSubject)}</span>
+          <span class="cute-badge">${gm.icon} ${gm.name} · ${esc(qz.subject || state.quizSubject)}</span>
           <h2 style="margin:10px 0 6px">${esc(qz.title)}</h2>
-          <p style="color:var(--muted);font-size:13px;margin:0 0 16px">
-            Trả lời đúng từng câu để giúp nhân vật leo lên đỉnh núi, tích lũy <strong>EXP</strong> và ghi tên vào <strong>Bảng Xếp Hạng</strong>!
+          <p style="color:var(--muted);font-size:13px;margin:0 0 14px">
+            Chọn trò chơi bạn thích, trả lời đúng để tích lũy <strong>EXP</strong> và ghi tên vào <strong>Bảng Xếp Hạng</strong>!
           </p>
-          <div style="max-width:360px;margin:0 auto 14px;text-align:left">
-            <label style="font-size:12px;font-weight:700;color:var(--ink-2);display:block;margin-bottom:6px">
+
+          <div style="max-width:520px;margin:0 auto 14px;text-align:left">
+            <div style="font-size:12px;font-weight:700;color:var(--ink-2);margin-bottom:6px">Chọn trò chơi học tập</div>
+            <div class="game-picker-grid" id="gameTypePicker">
+              ${Object.entries(GAME_MODES)
+                .map(
+                  ([k, v]) => `
+                  <button type="button" class="game-pick-card ${k === gameType ? "active" : ""}" data-gtype="${k}">
+                    <strong>${v.icon} ${v.name}</strong>
+                    <span>${v.desc}</span>
+                  </button>`
+                )
+                .join("")}
+            </div>
+
+            <label style="font-size:12px;font-weight:700;color:var(--ink-2);display:block;margin-bottom:8px">
               Tên người chơi / Học sinh
               <input id="gamePlayerInput" value="${esc(playerName)}" placeholder="Nhập tên học sinh..." style="margin-top:4px">
             </label>
-            <div style="font-size:12px;font-weight:700;color:var(--ink-2);margin-bottom:6px">Chọn nhân vật leo núi</div>
+            <div style="font-size:12px;font-weight:700;color:var(--ink-2);margin-bottom:6px">Chọn nhân vật</div>
             <div style="display:flex;gap:8px;justify-content:center" id="mascotPicker">
               ${MASCOTS.map(
                 m => `<button type="button" class="btn btn-sm ${m === mascot ? "btn-primary" : "btn-ghost"}" data-mascot="${m}" style="font-size:20px;padding:6px 12px">${m}</button>`
               ).join("")}
             </div>
           </div>
+
           <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
-            <button type="button" class="btn btn-primary" id="startClimbBtn">🚀 Bắt đầu leo núi (${questions.length} câu)</button>
+            <button type="button" class="btn btn-primary" id="startClimbBtn">🚀 Bắt đầu chơi (${questions.length} câu)</button>
             <button type="button" class="btn btn-ghost" id="cancelStartBtn">← Quay lại</button>
           </div>
         </div>
       </div>`;
+
+    $("#gameTypePicker").addEventListener("click", e => {
+      const card = e.target.closest("[data-gtype]");
+      if (!card) return;
+      gameType = card.dataset.gtype;
+      localStorage.setItem("nt_gametype", gameType);
+      $("#gameTypePicker").querySelectorAll("[data-gtype]").forEach(b => b.classList.toggle("active", b === card));
+      $("#startSceneWrap").innerHTML = renderGameScene(0, questions.length);
+      const badge = ws.querySelector(".cute-badge");
+      if (badge) badge.textContent = `${GAME_MODES[gameType].icon} ${GAME_MODES[gameType].name} · ${qz.subject || state.quizSubject}`;
+    });
 
     $("#mascotPicker").addEventListener("click", e => {
       const btn = e.target.closest("[data-mascot]");
@@ -2456,8 +2562,7 @@ function renderWarmupGame(ws, cls, qz) {
       $("#mascotPicker").querySelectorAll("[data-mascot]").forEach(b => {
         b.className = `btn btn-sm ${b === btn ? "btn-primary" : "btn-ghost"}`;
       });
-      const emojiEl = ws.querySelector(".climb-avatar-emoji");
-      if (emojiEl) emojiEl.textContent = mascot;
+      $("#startSceneWrap").innerHTML = renderGameScene(0, questions.length);
     });
 
     $("#cancelStartBtn").onclick = () => {
@@ -2527,8 +2632,8 @@ function renderWarmupGame(ws, cls, qz) {
 
     ws.innerHTML = `
       <div class="game-stage cute" style="text-align:center">
-        ${renderMountainScene(correctCount, questions.length, `+${xp} EXP 🏆`)}
-        <h2 style="margin:6px 0 6px">${mascot} Chinh phục đỉnh núi thành công!</h2>
+        ${renderGameScene(correctCount, questions.length, `+${xp} EXP 🏆`, "goal")}
+        <h2 style="margin:6px 0 6px">${mascot} Hoàn thành ${(GAME_MODES[gameType] || GAME_MODES.climb).name}!</h2>
         <p style="opacity:0.95;margin:0 0 14px">${esc(playerName)} · Lớp ${esc(cls.name)} · Môn ${esc(qz.subject || state.quizSubject)}</p>
         <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-bottom:18px">
           <span class="game-pill">✨ Tổng EXP: ${xp}</span>
@@ -2604,9 +2709,9 @@ function renderWarmupGame(ws, cls, qz) {
           <div class="xp-bar-track"><div class="xp-bar-fill" style="width:${lv.pct}%"></div></div>
           <span>${xp}/${lv.nextXp} EXP</span>
         </div>
-        <div id="mountainSceneWrap">${renderMountainScene(correctCount, questions.length)}</div>
+        <div id="mountainSceneWrap">${renderGameScene(correctCount, questions.length)}</div>
         <div class="game-card">
-          <div style="margin-bottom:8px"><span class="cute-badge">🏔️ Leo Núi Tri Thức · ${esc(qz.subject || state.quizSubject)}</span></div>
+          <div style="margin-bottom:8px"><span class="cute-badge">${(GAME_MODES[gameType] || GAME_MODES.climb).icon} ${(GAME_MODES[gameType] || GAME_MODES.climb).name} · ${esc(qz.subject || state.quizSubject)}</span></div>
           <div class="game-q">${esc(cur.q)}</div>
           <div class="game-opts">
             ${cur.options.map((o, oi) => `<button type="button" class="game-opt" data-gopt="${oi}">${esc(o)}</button>`).join("")}
@@ -2640,10 +2745,11 @@ function renderWarmupGame(ws, cls, qz) {
 
       const sceneWrap = $("#mountainSceneWrap");
       if (sceneWrap) {
-        sceneWrap.innerHTML = renderMountainScene(
+        sceneWrap.innerHTML = renderGameScene(
           correctCount,
           questions.length,
-          isRight ? `+${gained} EXP!` : "Trượt nhẹ ~0 EXP"
+          isRight ? (gameType === "soccer" ? `⚽ VÀOOO! +${gained} EXP!` : `+${gained} EXP!`) : (gameType === "soccer" ? "🧤 Thủ môn cản phá!" : "Chưa trúng ~0 EXP"),
+          isRight ? "goal" : "miss"
         );
       }
 

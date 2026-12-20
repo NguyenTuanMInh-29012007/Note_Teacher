@@ -1491,6 +1491,63 @@ dialog.modal-map {
   font-size: 12px;
 }
 
+/* Multi-Game Picker & Animated Scenes */
+.game-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.game-pick-card {
+  border: 2px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  transition: border-color var(--transition), background var(--transition), transform 120ms ease;
+}
+.game-pick-card:hover { transform: translateY(-1px); border-color: var(--primary); }
+.game-pick-card.active {
+  border-color: #8B5CF6;
+  background: #F5F3FF;
+}
+.game-pick-card strong { display: block; font-size: 13px; color: var(--ink); }
+.game-pick-card span { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+.climb-scene.soccer {
+  background: linear-gradient(180deg, #38BDF8 0%, #7DD3FC 38%, #16A34A 38%, #15803D 100%);
+}
+.climb-scene.space {
+  background: radial-gradient(circle at 25% 25%, #312E81 0%, #0F172A 75%);
+}
+.climb-scene.fishing {
+  background: linear-gradient(180deg, #FEF3C7 0%, #BAE6FD 36%, #0284C7 36%, #0369A1 100%);
+}
+.soccer-ball {
+  position: absolute;
+  font-size: 26px;
+  transform: translate(-50%, -50%);
+  transition: left 480ms cubic-bezier(0.22, 1, 0.36, 1), bottom 480ms cubic-bezier(0.22, 1, 0.36, 1), transform 480ms ease;
+  z-index: 4;
+}
+.soccer-keeper {
+  position: absolute;
+  font-size: 28px;
+  transform: translate(-50%, -50%);
+  transition: left 420ms ease, bottom 420ms ease;
+  z-index: 3;
+}
+.fish-item {
+  position: absolute;
+  font-size: 22px;
+  animation: fishSwim 3s ease-in-out infinite;
+  z-index: 2;
+}
+@keyframes fishSwim {
+  0%, 100% { transform: translateX(0) translateY(0); }
+  50% { transform: translateX(10px) translateY(-4px); }
+}
+
 .quiz-gen-grid {
   display: grid;
   grid-template-columns: 2fr 1fr 1fr 1fr;
