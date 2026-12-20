@@ -2642,7 +2642,7 @@ function renderWarmupGame(ws, cls, qz) {
           <span class="game-pill">✅ Đúng: ${correctCount}/${questions.length}</span>
         </div>
         <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
-          <button type="button" class="btn btn-ghost" id="replayGameBtn" style="background:#fff;color:#7C3AED">Leo núi lại</button>
+          <button type="button" class="btn btn-ghost" id="replayGameBtn" style="background:#fff;color:#7C3AED">Chơi lại</button>
           <button type="button" class="btn btn-ghost" id="exitGameBtn" style="background:rgba(255,255,255,0.22);color:#fff;border-color:rgba(255,255,255,0.45)">← Quay lại kho đề</button>
         </div>
       </div>
@@ -2695,6 +2695,9 @@ function renderWarmupGame(ws, cls, qz) {
     locked = false;
     const lv = getLevelInfo(xp);
 
+    const isSoccer = gameType === "soccer";
+    const cornerLabels = ["A", "B", "C", "D"];
+
     ws.innerHTML = `
       <div class="game-stage cute">
         <div class="game-hud">
@@ -2709,15 +2712,44 @@ function renderWarmupGame(ws, cls, qz) {
           <div class="xp-bar-track"><div class="xp-bar-fill" style="width:${lv.pct}%"></div></div>
           <span>${xp}/${lv.nextXp} EXP</span>
         </div>
-        <div id="mountainSceneWrap">${renderGameScene(correctCount, questions.length)}</div>
-        <div class="game-card">
-          <div style="margin-bottom:8px"><span class="cute-badge">${(GAME_MODES[gameType] || GAME_MODES.climb).icon} ${(GAME_MODES[gameType] || GAME_MODES.climb).name} · ${esc(qz.subject || state.quizSubject)}</span></div>
-          <div class="game-q">${esc(cur.q)}</div>
-          <div class="game-opts">
-            ${cur.options.map((o, oi) => `<button type="button" class="game-opt" data-gopt="${oi}">${esc(o)}</button>`).join("")}
+
+        ${
+          isSoccer
+            ? `
+          <div class="game-card" style="margin-bottom:12px;padding:14px 16px">
+            <div style="margin-bottom:6px"><span class="cute-badge">⚽ Sút Luân Lưu · Chọn góc gôn để sút! · ${esc(qz.subject || state.quizSubject)}</span></div>
+            <div class="game-q" style="margin-bottom:0">${esc(cur.q)}</div>
           </div>
-          <div id="gameFeedback" class="quiz-explain hidden" style="margin-top:12px"></div>
-        </div>
+          <div class="penalty-stage" id="penaltyStage">
+            <div class="penalty-goal">
+              ${cur.options
+                .map(
+                  (o, oi) => `
+                <button type="button" class="penalty-corner" data-gopt="${oi}">
+                  <span style="color:var(--primary-dark);margin-right:4px">${cornerLabels[oi] || oi + 1}.</span>${esc(o)}
+                </button>`
+                )
+                .join("")}
+            </div>
+            <div class="penalty-keeper" id="penaltyKeeper">🧤</div>
+            <div class="penalty-ball" id="penaltyBall">⚽</div>
+            <div class="penalty-spot">
+              <div class="penalty-player-emoji">${mascot}</div>
+              <div class="penalty-player-tag">${esc(playerName)} · ${correctCount} bàn thắng</div>
+            </div>
+          </div>
+          <div id="gameFeedback" class="quiz-explain hidden" style="margin-top:8px"></div>`
+            : `
+          <div id="mountainSceneWrap">${renderGameScene(correctCount, questions.length)}</div>
+          <div class="game-card">
+            <div style="margin-bottom:8px"><span class="cute-badge">${(GAME_MODES[gameType] || GAME_MODES.climb).icon} ${(GAME_MODES[gameType] || GAME_MODES.climb).name} · ${esc(qz.subject || state.quizSubject)}</span></div>
+            <div class="game-q">${esc(cur.q)}</div>
+            <div class="game-opts">
+              ${cur.options.map((o, oi) => `<button type="button" class="game-opt" data-gopt="${oi}">${esc(o)}</button>`).join("")}
+            </div>
+            <div id="gameFeedback" class="quiz-explain hidden" style="margin-top:12px"></div>
+          </div>`
+        }
       </div>
     `;
 
@@ -2743,14 +2775,46 @@ function renderWarmupGame(ws, cls, qz) {
         streak = 0;
       }
 
-      const sceneWrap = $("#mountainSceneWrap");
-      if (sceneWrap) {
-        sceneWrap.innerHTML = renderGameScene(
-          correctCount,
-          questions.length,
-          isRight ? (gameType === "soccer" ? `⚽ VÀOOO! +${gained} EXP!` : `+${gained} EXP!`) : (gameType === "soccer" ? "🧤 Thủ môn cản phá!" : "Chưa trúng ~0 EXP"),
-          isRight ? "goal" : "miss"
-        );
+      if (isSoccer) {
+        const cornerPos = [
+          { left: "22%", top: "20%" },
+          { left: "78%", top: "20%" },
+          { left: "22%", top: "52%" },
+          { left: "78%", top: "52%" },
+        ];
+        const ballEl = $("#penaltyBall");
+        const keeperEl = $("#penaltyKeeper");
+        if (pickedIdx >= 0 && cornerPos[pickedIdx]) {
+          const target = cornerPos[pickedIdx];
+          if (ballEl) {
+            ballEl.style.left = target.left;
+            ballEl.style.top = target.top;
+            ballEl.style.transform = "translate(-50%, -50%) scale(0.85)";
+          }
+          let keeperIdx = pickedIdx;
+          if (isRight) {
+            const wrongIndices = cur.options.map((_, i) => i).filter(i => i !== cur.answer && cornerPos[i]);
+            keeperIdx = wrongIndices.length
+              ? wrongIndices[Math.floor(Math.random() * wrongIndices.length)]
+              : (pickedIdx + 1) % 2;
+          }
+          const kPos = cornerPos[keeperIdx] || cornerPos[0];
+          if (keeperEl) {
+            keeperEl.style.left = kPos.left;
+            keeperEl.style.top = kPos.top;
+            keeperEl.style.transform = `translate(-50%, -50%) rotate(${keeperIdx % 2 === 0 ? "-22deg" : "22deg"})`;
+          }
+        }
+      } else {
+        const sceneWrap = $("#mountainSceneWrap");
+        if (sceneWrap) {
+          sceneWrap.innerHTML = renderGameScene(
+            correctCount,
+            questions.length,
+            isRight ? `+${gained} EXP!` : "Chưa trúng ~0 EXP",
+            isRight ? "goal" : "miss"
+          );
+        }
       }
 
       analysisItems.push({
@@ -2769,7 +2833,16 @@ function renderWarmupGame(ws, cls, qz) {
 
       const fb = $("#gameFeedback");
       fb.classList.remove("hidden");
-      fb.innerHTML = `<strong>${isRight ? `🎉 Chính xác! ${mascot} leo lên +${gained} EXP!` : pickedIdx === -1 ? "⏰ Hết giờ rồi!" : `😅 Chưa đúng rồi! ${mascot} cố lên nhé!`}</strong> ${esc(cur.explain)} <div style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary" id="nextGameQBtn">${idx + 1 < questions.length ? "Leo chặng tiếp theo →" : "Lên đỉnh & Xem Bảng Xếp Hạng 🏆"}</button></div>`;
+      const rightMsg = isSoccer
+        ? `⚽ VÀOOO! Thủ môn bay sai hướng · +${gained} EXP!`
+        : `🎉 Chính xác! +${gained} EXP!`;
+      const wrongMsg = isSoccer
+        ? `🧤 Thủ môn bay đúng góc cản phá mất rồi!`
+        : `😅 Chưa đúng rồi! Cố lên nhé!`;
+      const nextBtnText = idx + 1 < questions.length
+        ? (isSoccer ? "Sút quả tiếp theo →" : "Chặng tiếp theo →")
+        : "Xem kết quả & Bảng Xếp Hạng 🏆";
+      fb.innerHTML = `<strong>${isRight ? rightMsg : pickedIdx === -1 ? "⏰ Hết giờ rồi!" : wrongMsg}</strong> ${esc(cur.explain)} <div style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary" id="nextGameQBtn">${nextBtnText}</button></div>`;
       $("#nextGameQBtn").onclick = () => {
         idx++;
         drawQuestion();
