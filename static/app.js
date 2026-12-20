@@ -1459,6 +1459,45 @@ function stopWarmupGameTimer() {
   }
 }
 
+async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
+  if (!file.type || !file.type.startsWith("image/") || file.size <= 350 * 1024) {
+    return file;
+  }
+  return new Promise(resolve => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, width, height);
+      canvas.toBlob(
+        blob => {
+          if (!blob) { resolve(file); return; }
+          const outName = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+          resolve(new File([blob], outName, { type: "image/jpeg" }));
+        },
+        "image/jpeg",
+        quality
+      );
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+}
+
 function launchFireworks() {
   const existing = document.getElementById("fireworksCanvas");
   if (existing) existing.remove();
@@ -2192,45 +2231,6 @@ function bindQuizGeneratorEvents(cls, defaultMode = "exam") {
     $("#quizScopeSwitch").querySelectorAll("[data-gen-scope]").forEach(b => b.classList.toggle("active", b === btn));
     $("#quizCustomCountsWrap").classList.toggle("hidden", genScope !== "custom");
   });
-
-async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
-  if (!file.type || !file.type.startsWith("image/") || file.size <= 350 * 1024) {
-    return file;
-  }
-  return new Promise(resolve => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      let { width, height } = img;
-      if (width > maxDim || height > maxDim) {
-        if (width >= height) {
-          height = Math.round((height * maxDim) / width);
-          width = maxDim;
-        } else {
-          width = Math.round((width * maxDim) / height);
-          height = maxDim;
-        }
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0, width, height);
-      canvas.toBlob(
-        blob => {
-          if (!blob) { resolve(file); return; }
-          const outName = file.name.replace(/\.[^.]+$/, "") + ".jpg";
-          resolve(new File([blob], outName, { type: "image/jpeg" }));
-        },
-        "image/jpeg",
-        quality
-      );
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
-    img.src = url;
-  });
-}
 
   $("#quizGenForm").onsubmit = async e => {
     e.preventDefault();
