@@ -31,7 +31,7 @@ html, body {
   margin: 0;
   padding: 0;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--ink);
   font: 14px/1.55 "Be Vietnam Pro", "Segoe UI", Roboto, sans-serif;
@@ -1397,7 +1397,10 @@ dialog.modal-map {
 }
 .exam-nav-panel {
   position: sticky;
-  top: 72px;
+  top: 76px;
+  z-index: 25;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1563,8 +1566,24 @@ dialog.modal-map {
 
 @media (max-width: 900px) {
   .exam-layout { grid-template-columns: 1fr; }
-  .exam-nav-panel { position: static; order: -1; }
-  .qnav-grid { grid-template-columns: repeat(8, 1fr); }
+  .exam-nav-panel {
+    position: sticky;
+    top: 60px;
+    z-index: 25;
+    order: -1;
+    max-height: none;
+    padding: 10px 12px;
+  }
+  .qnav-grid {
+    display: flex;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 4px;
+  }
+  .qnav-btn {
+    min-width: 34px;
+    flex-shrink: 0;
+  }
 }
 
 /* Fireworks Overlay */

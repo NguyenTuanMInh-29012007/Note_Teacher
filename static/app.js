@@ -2158,7 +2158,7 @@ function renderAnalysisItemsHtml(items) {
 function fmtMath(t) {
   let s = esc(t ?? "");
   // Convert fractions like 3/-7, -3/7, x/4, 15/20, (a+b)/c into stacked horizontal-bar fractions
-  s = s.replace(/(?<![:\w\/])(-?\(?[A-Za-z0-9+−\-]+\)?)\s*\/\s*(-?\(?[A-Za-z0-9+−\-]+\)?)(?![\w\/])/g, (full, num, den) => {
+  s = s.replace(/(?<![:\w\/])(-?\(?[A-Za-z0-9.,+−\-]+\)?)\s*\/\s*(-?\(?[A-Za-z0-9.,+−\-]+\)?)(?![\w\/])/g, (full, num, den) => {
     // Skip dates like 20/12/2026 (20/12 already won't match because of /2026, and 4-digit year > 1000)
     if (/^\d{4}$/.test(den)) return full;
     return `<span class="frac"><span class="frac-num">${num}</span><span class="frac-den">${den}</span></span>`;
