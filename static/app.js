@@ -1053,6 +1053,34 @@ async function openClassModal(cls = null) {
         populateWardSelect(matchedProv.name, matchedWard);
         const streetParts = parts.filter(x => x !== matchedProv.name && x !== matchedWard);
         $("#classStreetInput").value = streetParts.join(", ");
+      } else if (isSpace) {
+        const planetPos = [
+          { left: "26%", top: "24%", deg: "-32deg" },
+          { left: "74%", top: "24%", deg: "32deg" },
+          { left: "26%", top: "54%", deg: "-50deg" },
+          { left: "74%", top: "54%", deg: "50deg" },
+        ];
+        const rocketEl = $("#spaceRocket");
+        if (rocketEl && pickedIdx >= 0 && planetPos[pickedIdx]) {
+          const p = planetPos[pickedIdx];
+          rocketEl.style.left = p.left;
+          rocketEl.style.top = p.top;
+          rocketEl.style.transform = `translate(-50%, -50%) rotate(${p.deg}) scale(${isRight ? 1.08 : 0.9})`;
+        }
+      } else if (isFishing) {
+        const linePos = [
+          { left: "28%", height: "86px", deg: "18deg" },
+          { left: "72%", height: "86px", deg: "-18deg" },
+          { left: "28%", height: "152px", deg: "10deg" },
+          { left: "72%", height: "152px", deg: "-10deg" },
+        ];
+        const hookEl = $("#fishingLineHook");
+        if (hookEl && pickedIdx >= 0 && linePos[pickedIdx]) {
+          const lp = linePos[pickedIdx];
+          hookEl.style.left = lp.left;
+          hookEl.style.height = lp.height;
+          hookEl.style.transform = `rotate(${lp.deg})`;
+        }
       } else {
         $("#classStreetInput").value = cls.address;
       }
@@ -1933,7 +1961,35 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
         if (width >= height) {
           height = Math.round((height * maxDim) / width);
           width = maxDim;
-        } else {
+        } else if (isSpace) {
+        const planetPos = [
+          { left: "26%", top: "24%", deg: "-32deg" },
+          { left: "74%", top: "24%", deg: "32deg" },
+          { left: "26%", top: "54%", deg: "-50deg" },
+          { left: "74%", top: "54%", deg: "50deg" },
+        ];
+        const rocketEl = $("#spaceRocket");
+        if (rocketEl && pickedIdx >= 0 && planetPos[pickedIdx]) {
+          const p = planetPos[pickedIdx];
+          rocketEl.style.left = p.left;
+          rocketEl.style.top = p.top;
+          rocketEl.style.transform = `translate(-50%, -50%) rotate(${p.deg}) scale(${isRight ? 1.08 : 0.9})`;
+        }
+      } else if (isFishing) {
+        const linePos = [
+          { left: "28%", height: "86px", deg: "18deg" },
+          { left: "72%", height: "86px", deg: "-18deg" },
+          { left: "28%", height: "152px", deg: "10deg" },
+          { left: "72%", height: "152px", deg: "-10deg" },
+        ];
+        const hookEl = $("#fishingLineHook");
+        if (hookEl && pickedIdx >= 0 && linePos[pickedIdx]) {
+          const lp = linePos[pickedIdx];
+          hookEl.style.left = lp.left;
+          hookEl.style.height = lp.height;
+          hookEl.style.transform = `rotate(${lp.deg})`;
+        }
+      } else {
           width = Math.round((width * maxDim) / height);
           height = maxDim;
         }
@@ -2696,7 +2752,11 @@ function renderWarmupGame(ws, cls, qz) {
     const lv = getLevelInfo(xp);
 
     const isSoccer = gameType === "soccer";
+    const isSpace = gameType === "space";
+    const isFishing = gameType === "fishing";
     const cornerLabels = ["A", "B", "C", "D"];
+    const planetIcons = ["🪐", "🌕", "🛸", "☄️"];
+    const fishIcons = ["🐠", "🐙", "🦀", "💎"];
 
     ws.innerHTML = `
       <div class="game-stage cute">
@@ -2766,7 +2826,73 @@ function renderWarmupGame(ws, cls, qz) {
             </div>
           </div>
           <div id="gameFeedback" class="quiz-explain hidden" style="margin-top:8px"></div>`
-            : `
+            : isSpace
+              ? `
+          <div class="game-card" style="margin-bottom:12px;padding:14px 16px">
+            <div style="margin-bottom:6px"><span class="cute-badge">🚀 Phóng Tên Lửa Vũ Trụ · Chọn hành tinh đáp án để bay tới! · ${esc(qz.subject || state.quizSubject)}</span></div>
+            <div class="game-q" style="margin-bottom:0">${esc(cur.q)}</div>
+          </div>
+          <div class="space-stage" id="spaceStage">
+            <div class="space-targets">
+              ${cur.options
+                .map(
+                  (o, oi) => `
+                <button type="button" class="space-planet-btn" data-gopt="${oi}">
+                  <span class="space-planet-icon">${planetIcons[oi] || "🌟"}</span>
+                  <span><strong>${cornerLabels[oi] || oi + 1}.</strong> ${esc(o)}</span>
+                </button>`
+                )
+                .join("")}
+            </div>
+            <div class="space-rocket" id="spaceRocket" aria-hidden="true">
+              <svg viewBox="0 0 80 96" width="64" height="76">
+                <path d="M40,6 C54,22 58,44 56,64 L24,64 C22,44 26,22 40,6 Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+                <path d="M40,6 C48,15 52,22 54,28 L26,28 C28,22 32,15 40,6 Z" fill="#EF4444"/>
+                <circle cx="40" cy="42" r="9" fill="#38BDF8" stroke="#0284C7" stroke-width="2.5"/>
+                <path d="M24,48 L10,66 L24,64 Z" fill="#EF4444"/>
+                <path d="M56,48 L70,66 L56,64 Z" fill="#EF4444"/>
+                <rect x="31" y="64" width="18" height="6" rx="2" fill="#475569"/>
+                <path d="M33,70 L40,92 L47,70 Z" fill="#F97316"/>
+                <path d="M36,70 L40,85 L44,70 Z" fill="#FDE047"/>
+              </svg>
+            </div>
+            <div class="space-launchpad">
+              <span class="penalty-player-tag">${mascot} Phi hành gia ${esc(playerName)} · ${correctCount} hành tinh</span>
+            </div>
+          </div>
+          <div id="gameFeedback" class="quiz-explain hidden" style="margin-top:8px"></div>`
+              : isFishing
+                ? `
+          <div class="game-card" style="margin-bottom:12px;padding:14px 16px">
+            <div style="margin-bottom:6px"><span class="cute-badge">🎣 Câu Cá Đại Dương · Chọn chú cá mang đáp án đúng để thả câu! · ${esc(qz.subject || state.quizSubject)}</span></div>
+            <div class="game-q" style="margin-bottom:0">${esc(cur.q)}</div>
+          </div>
+          <div class="fishing-stage" id="fishingStage">
+            <div class="fishing-boat-zone">
+              <svg viewBox="0 0 130 76" width="130" height="76" aria-hidden="true">
+                <circle cx="52" cy="18" r="9" fill="#FDBA74"/>
+                <path d="M40,14 L64,14 L58,6 L46,6 Z" fill="#F59E0B"/>
+                <path d="M42,27 L62,27 L60,46 L44,46 Z" fill="#0D9488"/>
+                <line x1="60" y1="34" x2="108" y2="10" stroke="#78350F" stroke-width="3" stroke-linecap="round"/>
+                <path d="M18,46 L94,46 L82,66 L30,66 Z" fill="#B45309" stroke="#78350F" stroke-width="2"/>
+              </svg>
+              <span class="penalty-player-tag" style="position:absolute;top:4px;left:10px">${mascot} ${esc(playerName)} · ${correctCount} cá</span>
+            </div>
+            <div class="fishing-line-hook" id="fishingLineHook"></div>
+            <div class="fishing-ocean">
+              ${cur.options
+                .map(
+                  (o, oi) => `
+                <button type="button" class="fish-target-btn" data-gopt="${oi}">
+                  <span class="fish-target-icon">${fishIcons[oi] || "🐟"}</span>
+                  <span><strong>${cornerLabels[oi] || oi + 1}.</strong> ${esc(o)}</span>
+                </button>`
+                )
+                .join("")}
+            </div>
+          </div>
+          <div id="gameFeedback" class="quiz-explain hidden" style="margin-top:8px"></div>`
+                : `
           <div id="mountainSceneWrap">${renderGameScene(correctCount, questions.length)}</div>
           <div class="game-card">
             <div style="margin-bottom:8px"><span class="cute-badge">${(GAME_MODES[gameType] || GAME_MODES.climb).icon} ${(GAME_MODES[gameType] || GAME_MODES.climb).name} · ${esc(qz.subject || state.quizSubject)}</span></div>
@@ -2798,6 +2924,34 @@ function renderWarmupGame(ws, cls, qz) {
         correctCount++;
         gained = 100 + streak * 25 + Math.max(0, timeLeft) * 3;
         xp += gained;
+      } else if (isSpace) {
+        const planetPos = [
+          { left: "26%", top: "24%", deg: "-32deg" },
+          { left: "74%", top: "24%", deg: "32deg" },
+          { left: "26%", top: "54%", deg: "-50deg" },
+          { left: "74%", top: "54%", deg: "50deg" },
+        ];
+        const rocketEl = $("#spaceRocket");
+        if (rocketEl && pickedIdx >= 0 && planetPos[pickedIdx]) {
+          const p = planetPos[pickedIdx];
+          rocketEl.style.left = p.left;
+          rocketEl.style.top = p.top;
+          rocketEl.style.transform = `translate(-50%, -50%) rotate(${p.deg}) scale(${isRight ? 1.08 : 0.9})`;
+        }
+      } else if (isFishing) {
+        const linePos = [
+          { left: "28%", height: "86px", deg: "18deg" },
+          { left: "72%", height: "86px", deg: "-18deg" },
+          { left: "28%", height: "152px", deg: "10deg" },
+          { left: "72%", height: "152px", deg: "-10deg" },
+        ];
+        const hookEl = $("#fishingLineHook");
+        if (hookEl && pickedIdx >= 0 && linePos[pickedIdx]) {
+          const lp = linePos[pickedIdx];
+          hookEl.style.left = lp.left;
+          hookEl.style.height = lp.height;
+          hookEl.style.transform = `rotate(${lp.deg})`;
+        }
       } else {
         streak = 0;
       }
@@ -2835,6 +2989,34 @@ function renderWarmupGame(ws, cls, qz) {
             keeperEl.style.top = kPos.top;
           }
         }
+      } else if (isSpace) {
+        const planetPos = [
+          { left: "26%", top: "24%", deg: "-32deg" },
+          { left: "74%", top: "24%", deg: "32deg" },
+          { left: "26%", top: "54%", deg: "-50deg" },
+          { left: "74%", top: "54%", deg: "50deg" },
+        ];
+        const rocketEl = $("#spaceRocket");
+        if (rocketEl && pickedIdx >= 0 && planetPos[pickedIdx]) {
+          const p = planetPos[pickedIdx];
+          rocketEl.style.left = p.left;
+          rocketEl.style.top = p.top;
+          rocketEl.style.transform = `translate(-50%, -50%) rotate(${p.deg}) scale(${isRight ? 1.08 : 0.9})`;
+        }
+      } else if (isFishing) {
+        const linePos = [
+          { left: "28%", height: "86px", deg: "18deg" },
+          { left: "72%", height: "86px", deg: "-18deg" },
+          { left: "28%", height: "152px", deg: "10deg" },
+          { left: "72%", height: "152px", deg: "-10deg" },
+        ];
+        const hookEl = $("#fishingLineHook");
+        if (hookEl && pickedIdx >= 0 && linePos[pickedIdx]) {
+          const lp = linePos[pickedIdx];
+          hookEl.style.left = lp.left;
+          hookEl.style.height = lp.height;
+          hookEl.style.transform = `rotate(${lp.deg})`;
+        }
       } else {
         const sceneWrap = $("#mountainSceneWrap");
         if (sceneWrap) {
@@ -2865,12 +3047,20 @@ function renderWarmupGame(ws, cls, qz) {
       fb.classList.remove("hidden");
       const rightMsg = isSoccer
         ? `⚽ VÀOOO! Thủ môn bay sai hướng · +${gained} EXP!`
-        : `🎉 Chính xác! +${gained} EXP!`;
+        : isSpace
+          ? `🚀 Đáp cánh hành tinh thành công! +${gained} EXP!`
+          : isFishing
+            ? `🎣 Câu trúng kho báu tri thức! +${gained} EXP!`
+            : `🎉 Chính xác! +${gained} EXP!`;
       const wrongMsg = isSoccer
         ? `🧤 Thủ môn bay đúng góc cản phá mất rồi!`
-        : `😅 Chưa đúng rồi! Cố lên nhé!`;
+        : isSpace
+          ? `☄️ Ôi, tên lửa chạm nhầm thiên thạch rồi!`
+          : isFishing
+            ? `🦈 Cá tinh nghịch bơi mất tiêu rồi!`
+            : `😅 Chưa đúng rồi! Cố lên nhé!`;
       const nextBtnText = idx + 1 < questions.length
-        ? (isSoccer ? "Sút quả tiếp theo →" : "Chặng tiếp theo →")
+        ? (isSoccer ? "Sút quả tiếp theo →" : isSpace ? "Phóng chặng tiếp →" : isFishing ? "Thả câu tiếp →" : "Chặng tiếp theo →")
         : "Xem kết quả & Bảng Xếp Hạng 🏆";
       fb.innerHTML = `<strong>${isRight ? rightMsg : pickedIdx === -1 ? "⏰ Hết giờ rồi!" : wrongMsg}</strong> ${esc(cur.explain)} <div style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary" id="nextGameQBtn">${nextBtnText}</button></div>`;
       $("#nextGameQBtn").onclick = () => {
