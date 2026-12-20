@@ -2365,7 +2365,7 @@ function renderWarmupGame(ws, cls, qz) {
   ];
 
   if (!questions.length) {
-    ws.innerHTML = `<div class="panel empty-state">Bộ đề này chưa có câu Trắc nghiệm hoặc Đúng/Sai để chơi Quiz Cute. <button type="button" class="btn btn-sm btn-ghost" id="backFromEmptyGame">Quay lại</button></div>`;
+    ws.innerHTML = `<div class="panel empty-state">Bộ đề này chưa có câu Trắc nghiệm hoặc Đúng/Sai để chơi Leo núi Quiz Cute. <button type="button" class="btn btn-sm btn-ghost" id="backFromEmptyGame">Quay lại</button></div>`;
     $("#backFromEmptyGame").onclick = () => {
       state.quizMode = "list";
       renderQuizWorkspace(cls);
@@ -2373,36 +2373,199 @@ function renderWarmupGame(ws, cls, qz) {
     return;
   }
 
+  const MASCOTS = ["🦊", "🐰", "🐼", "🐱", "🐸"];
+  let playerName = localStorage.getItem("nt_player") || cls.student || "Học sinh";
+  let mascot = localStorage.getItem("nt_mascot") || "🦊";
+
   let idx = 0;
-  let score = 0;
+  let xp = 0;
   let streak = 0;
   let correctCount = 0;
   let timeLeft = 20;
   let locked = false;
-  const startedAt = Date.now();
+  let startedAt = Date.now();
   const analysisItems = [];
+
+  const getLevelInfo = totalXp => {
+    const level = Math.floor(totalXp / 300) + 1;
+    const inLevel = totalXp % 300;
+    return { level, pct: Math.round((inLevel / 300) * 100), nextXp: level * 300 };
+  };
+
+  const renderMountainScene = (stepIdx, totalSteps, gainedXpText = "") => {
+    const progress = totalSteps > 0 ? Math.min(1, stepIdx / totalSteps) : 0;
+    // Climber moves along mountain slope from bottom-left (12%, 18%) to summit (78%, 74%)
+    const leftPct = 12 + progress * 66;
+    const bottomPct = 16 + progress * 56;
+    return `
+      <div class="climb-scene" id="climbScene">
+        <svg class="climb-svg" viewBox="0 0 800 180" preserveAspectRatio="none" aria-hidden="true">
+          <circle cx="95" cy="42" r="22" fill="#FDE047" opacity="0.9"/>
+          <ellipse cx="220" cy="40" rx="34" ry="13" fill="#fff" opacity="0.85"/>
+          <ellipse cx="242" cy="36" rx="22" ry="11" fill="#fff" opacity="0.85"/>
+          <ellipse cx="520" cy="32" rx="38" ry="13" fill="#fff" opacity="0.8"/>
+          <path d="M0,180 L190,75 L340,145 L510,55 L680,180 Z" fill="#86EFAC" opacity="0.75"/>
+          <path d="M120,180 L380,68 L625,25 L800,180 Z" fill="#10B981"/>
+          <path d="M565,55 L625,25 L682,66 L645,58 L625,70 L602,55 Z" fill="#FFFFFF"/>
+          <path d="M85,155 Q310,120 625,40" fill="none" stroke="#FEF08A" stroke-width="5" stroke-dasharray="10 8" stroke-linecap="round"/>
+          <line x1="625" y1="25" x2="625" y2="3" stroke="#1E293B" stroke-width="3"/>
+          <polygon points="625,3 656,11 625,19" fill="#EC4899"/>
+        </svg>
+        <div class="climb-avatar" style="left:${leftPct}%;bottom:${bottomPct}%">
+          <span class="climb-avatar-emoji">${mascot}</span>
+          <span class="climb-avatar-tag">${esc(playerName)}</span>
+        </div>
+        ${gainedXpText ? `<div class="xp-float" style="left:${leftPct}%;bottom:${bottomPct + 18}%">${esc(gainedXpText)}</div>` : ""}
+      </div>`;
+  };
+
+  function showStartScreen() {
+    ws.innerHTML = `
+      <div class="game-stage cute">
+        ${renderMountainScene(0, questions.length)}
+        <div class="game-card" style="text-align:center">
+          <span class="cute-badge">🏔️ Trò chơi Leo Núi Tri Thức · ${esc(qz.subject || state.quizSubject)}</span>
+          <h2 style="margin:10px 0 6px">${esc(qz.title)}</h2>
+          <p style="color:var(--muted);font-size:13px;margin:0 0 16px">
+            Trả lời đúng từng câu để giúp nhân vật leo lên đỉnh núi, tích lũy <strong>EXP</strong> và ghi tên vào <strong>Bảng Xếp Hạng</strong>!
+          </p>
+          <div style="max-width:360px;margin:0 auto 14px;text-align:left">
+            <label style="font-size:12px;font-weight:700;color:var(--ink-2);display:block;margin-bottom:6px">
+              Tên người chơi / Học sinh
+              <input id="gamePlayerInput" value="${esc(playerName)}" placeholder="Nhập tên học sinh..." style="margin-top:4px">
+            </label>
+            <div style="font-size:12px;font-weight:700;color:var(--ink-2);margin-bottom:6px">Chọn nhân vật leo núi</div>
+            <div style="display:flex;gap:8px;justify-content:center" id="mascotPicker">
+              ${MASCOTS.map(
+                m => `<button type="button" class="btn btn-sm ${m === mascot ? "btn-primary" : "btn-ghost"}" data-mascot="${m}" style="font-size:20px;padding:6px 12px">${m}</button>`
+              ).join("")}
+            </div>
+          </div>
+          <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary" id="startClimbBtn">🚀 Bắt đầu leo núi (${questions.length} câu)</button>
+            <button type="button" class="btn btn-ghost" id="cancelStartBtn">← Quay lại</button>
+          </div>
+        </div>
+      </div>`;
+
+    $("#mascotPicker").addEventListener("click", e => {
+      const btn = e.target.closest("[data-mascot]");
+      if (!btn) return;
+      mascot = btn.dataset.mascot;
+      localStorage.setItem("nt_mascot", mascot);
+      $("#mascotPicker").querySelectorAll("[data-mascot]").forEach(b => {
+        b.className = `btn btn-sm ${b === btn ? "btn-primary" : "btn-ghost"}`;
+      });
+      const emojiEl = ws.querySelector(".climb-avatar-emoji");
+      if (emojiEl) emojiEl.textContent = mascot;
+    });
+
+    $("#cancelStartBtn").onclick = () => {
+      state.quizMode = "list";
+      renderQuizWorkspace(cls);
+    };
+
+    $("#startClimbBtn").onclick = () => {
+      playerName = $("#gamePlayerInput").value.trim() || cls.student || "Học sinh";
+      localStorage.setItem("nt_player", playerName);
+      startedAt = Date.now();
+      drawQuestion();
+    };
+  }
 
   async function finishGame() {
     const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
     const score10 = ((correctCount / questions.length) * 10).toFixed(1);
-    const scoreText = `${score}đ · ${score10}/10`;
+    const scoreText = `${xp} EXP · ${score10}/10`;
+    const lv = getLevelInfo(xp);
     launchFireworks();
+
+    let savedId = null;
+    try {
+      const saved = await api("/api/quiz-attempts", {
+        method: "POST",
+        body: JSON.stringify({
+          quiz_id: qz.id,
+          class_id: cls.id,
+          subject: qz.subject || state.quizSubject,
+          player_name: playerName,
+          quiz_title: qz.title,
+          mode: "game",
+          xp,
+          correct_count: correctCount,
+          total_count: questions.length,
+          score_text: scoreText,
+          duration_sec: durationSec,
+          analysis_json: JSON.stringify(analysisItems),
+        }),
+      });
+      savedId = saved.id;
+      state.quizAttempts.unshift({
+        id: saved.id,
+        quiz_id: qz.id,
+        class_id: cls.id,
+        subject: qz.subject || state.quizSubject,
+        player_name: playerName,
+        quiz_title: qz.title,
+        mode: "game",
+        xp,
+        correct_count: correctCount,
+        total_count: questions.length,
+        score_text: scoreText,
+        duration_sec: durationSec,
+        analysis_json: JSON.stringify(analysisItems),
+        created_at: new Date().toISOString().slice(0, 16).replace("T", " "),
+      });
+    } catch {}
+
+    let leaderboard = [];
+    try {
+      leaderboard = await api(`/api/quiz-leaderboard?quiz_id=${qz.id}`);
+    } catch {}
+
+    const medals = ["🥇", "🥈", "🥉"];
 
     ws.innerHTML = `
       <div class="game-stage cute" style="text-align:center">
-        <div style="font-size:40px;margin-bottom:6px">🎉🌟🏆</div>
-        <h2 style="margin:0 0 8px">Xuất sắc! Hoàn thành Quiz Cute!</h2>
-        <p style="opacity:0.95;margin:0 0 18px">Lớp ${esc(cls.name)} · Môn ${esc(qz.subject || state.quizSubject)} · ${esc(qz.title)}</p>
-        <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin-bottom:20px">
-          <span class="game-pill">✨ Điểm trò chơi: ${score}</span>
-          <span class="game-pill">🎯 Điểm quy đổi: ${score10}/10</span>
-          <span class="game-pill">✅ Đúng: ${correctCount}/${questions.length} câu</span>
+        ${renderMountainScene(correctCount, questions.length, `+${xp} EXP 🏆`)}
+        <h2 style="margin:6px 0 6px">${mascot} Chinh phục đỉnh núi thành công!</h2>
+        <p style="opacity:0.95;margin:0 0 14px">${esc(playerName)} · Lớp ${esc(cls.name)} · Môn ${esc(qz.subject || state.quizSubject)}</p>
+        <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-bottom:18px">
+          <span class="game-pill">✨ Tổng EXP: ${xp}</span>
+          <span class="game-pill">⭐ Cấp độ: Lv.${lv.level}</span>
+          <span class="game-pill">🎯 Điểm: ${score10}/10</span>
+          <span class="game-pill">✅ Đúng: ${correctCount}/${questions.length}</span>
         </div>
         <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
-          <button type="button" class="btn btn-ghost" id="replayGameBtn" style="background:#fff;color:#7C3AED">Chơi lại</button>
+          <button type="button" class="btn btn-ghost" id="replayGameBtn" style="background:#fff;color:#7C3AED">Leo núi lại</button>
           <button type="button" class="btn btn-ghost" id="exitGameBtn" style="background:rgba(255,255,255,0.22);color:#fff;border-color:rgba(255,255,255,0.45)">← Quay lại kho đề</button>
         </div>
       </div>
+
+      <div class="leaderboard-box">
+        <div class="panel-head" style="margin-bottom:8px">
+          <h4 style="margin:0">🏆 Bảng Xếp Hạng — ${esc(qz.title)}</h4>
+          <span style="font-size:12px;color:var(--muted)">Xếp theo EXP cao nhất</span>
+        </div>
+        ${
+          leaderboard.length
+            ? leaderboard
+                .map(
+                  (row, i) => `
+                <div class="lb-row ${row.id === savedId ? "me" : ""}">
+                  <div class="lb-rank">${medals[i] || `#${i + 1}`}</div>
+                  <div>
+                    <strong>${esc(row.player_name || "Học sinh")}</strong>
+                    <div style="font-size:11px;color:var(--muted)">Đúng ${row.correct_count}/${row.total_count} · ${row.duration_sec}s</div>
+                  </div>
+                  <span class="lb-xp">${row.xp} EXP</span>
+                </div>`
+                )
+                .join("")
+            : `<div style="font-size:13px;color:var(--muted)">Chưa có lượt chơi nào được lưu.</div>`
+        }
+      </div>
+
       <div class="analysis-box">
         <h4 style="margin:0 0 10px">Phân tích lỗi sai &amp; câu đúng</h4>
         ${renderAnalysisItemsHtml(analysisItems)}
@@ -2413,38 +2576,6 @@ function renderWarmupGame(ws, cls, qz) {
       state.quizMode = "list";
       renderQuizWorkspace(cls);
     };
-
-    try {
-      const saved = await api("/api/quiz-attempts", {
-        method: "POST",
-        body: JSON.stringify({
-          quiz_id: qz.id,
-          class_id: cls.id,
-          subject: qz.subject || state.quizSubject,
-          quiz_title: qz.title,
-          mode: "game",
-          correct_count: correctCount,
-          total_count: questions.length,
-          score_text: scoreText,
-          duration_sec: durationSec,
-          analysis_json: JSON.stringify(analysisItems),
-        }),
-      });
-      state.quizAttempts.unshift({
-        id: saved.id,
-        quiz_id: qz.id,
-        class_id: cls.id,
-        subject: qz.subject || state.quizSubject,
-        quiz_title: qz.title,
-        mode: "game",
-        correct_count: correctCount,
-        total_count: questions.length,
-        score_text: scoreText,
-        duration_sec: durationSec,
-        analysis_json: JSON.stringify(analysisItems),
-        created_at: new Date().toISOString().slice(0, 16).replace("T", " "),
-      });
-    } catch {}
   }
 
   function drawQuestion() {
@@ -2457,20 +2588,25 @@ function renderWarmupGame(ws, cls, qz) {
     const cur = questions[idx];
     timeLeft = 20;
     locked = false;
-    const pct = Math.round((idx / questions.length) * 100);
+    const lv = getLevelInfo(xp);
 
     ws.innerHTML = `
       <div class="game-stage cute">
         <div class="game-hud">
           <span class="game-pill">🌟 Câu ${idx + 1}/${questions.length}</span>
-          <span class="game-pill">💎 Điểm: ${score}</span>
+          <span class="game-pill">✨ ${xp} EXP (Lv.${lv.level})</span>
           <span class="game-pill">🔥 Chuỗi: x${streak}</span>
           <span class="game-pill" id="gameTimerPill">⏱ ${timeLeft}s</span>
           <button type="button" class="btn btn-sm btn-ghost" id="quitGameBtn" style="background:rgba(255,255,255,0.2);color:#fff;border-color:transparent">Thoát</button>
         </div>
-        <div class="game-progress"><div class="game-progress-bar" style="width:${pct}%"></div></div>
+        <div class="xp-bar-wrap">
+          <span>Lv.${lv.level}</span>
+          <div class="xp-bar-track"><div class="xp-bar-fill" style="width:${lv.pct}%"></div></div>
+          <span>${xp}/${lv.nextXp} EXP</span>
+        </div>
+        <div id="mountainSceneWrap">${renderMountainScene(correctCount, questions.length)}</div>
         <div class="game-card">
-          <div style="margin-bottom:8px"><span class="cute-badge">✨ Vừa học vừa chơi · ${esc(qz.subject || state.quizSubject)}</span></div>
+          <div style="margin-bottom:8px"><span class="cute-badge">🏔️ Leo Núi Tri Thức · ${esc(qz.subject || state.quizSubject)}</span></div>
           <div class="game-q">${esc(cur.q)}</div>
           <div class="game-opts">
             ${cur.options.map((o, oi) => `<button type="button" class="game-opt" data-gopt="${oi}">${esc(o)}</button>`).join("")}
@@ -2492,12 +2628,23 @@ function renderWarmupGame(ws, cls, qz) {
       stopWarmupGameTimer();
 
       const isRight = pickedIdx === cur.answer;
+      let gained = 0;
       if (isRight) {
         streak++;
         correctCount++;
-        score += 100 + streak * 20;
+        gained = 100 + streak * 25 + Math.max(0, timeLeft) * 3;
+        xp += gained;
       } else {
         streak = 0;
+      }
+
+      const sceneWrap = $("#mountainSceneWrap");
+      if (sceneWrap) {
+        sceneWrap.innerHTML = renderMountainScene(
+          correctCount,
+          questions.length,
+          isRight ? `+${gained} EXP!` : "Trượt nhẹ ~0 EXP"
+        );
       }
 
       analysisItems.push({
@@ -2516,7 +2663,7 @@ function renderWarmupGame(ws, cls, qz) {
 
       const fb = $("#gameFeedback");
       fb.classList.remove("hidden");
-      fb.innerHTML = `<strong>${isRight ? "🎉 Tuyệt vời! +" + (100 + streak * 20) + " điểm" : pickedIdx === -1 ? "⏰ Hết giờ rồi!" : "😅 Chưa đúng rồi!"}</strong> ${esc(cur.explain)} <div style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary" id="nextGameQBtn">${idx + 1 < questions.length ? "Câu tiếp theo →" : "Xem kết quả & Pháo hoa 🎉"}</button></div>`;
+      fb.innerHTML = `<strong>${isRight ? `🎉 Chính xác! ${mascot} leo lên +${gained} EXP!` : pickedIdx === -1 ? "⏰ Hết giờ rồi!" : `😅 Chưa đúng rồi! ${mascot} cố lên nhé!`}</strong> ${esc(cur.explain)} <div style="margin-top:8px"><button type="button" class="btn btn-sm btn-primary" id="nextGameQBtn">${idx + 1 < questions.length ? "Leo chặng tiếp theo →" : "Lên đỉnh & Xem Bảng Xếp Hạng 🏆"}</button></div>`;
       $("#nextGameQBtn").onclick = () => {
         idx++;
         drawQuestion();
@@ -2535,7 +2682,7 @@ function renderWarmupGame(ws, cls, qz) {
     }, 1000);
   }
 
-  drawQuestion();
+  showStartScreen();
 }
 
 loadAll();

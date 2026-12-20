@@ -155,6 +155,12 @@ def init_db():
                 cur.execute("SHOW COLUMNS FROM quiz_attempts LIKE 'subject'")
                 if not cur.fetchone():
                     cur.execute("ALTER TABLE quiz_attempts ADD COLUMN subject VARCHAR(80) DEFAULT 'Chung' AFTER class_id")
+                cur.execute("SHOW COLUMNS FROM quiz_attempts LIKE 'player_name'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE quiz_attempts ADD COLUMN player_name VARCHAR(100) DEFAULT 'Học sinh' AFTER subject")
+                cur.execute("SHOW COLUMNS FROM quiz_attempts LIKE 'xp'")
+                if not cur.fetchone():
+                    cur.execute("ALTER TABLE quiz_attempts ADD COLUMN xp INT DEFAULT 0 AFTER mode")
                 cur.execute("SHOW COLUMNS FROM quiz_attempts LIKE 'analysis_json'")
                 if not cur.fetchone():
                     cur.execute("ALTER TABLE quiz_attempts ADD COLUMN analysis_json LONGTEXT AFTER duration_sec")
@@ -1262,8 +1268,10 @@ class AttemptIn(BaseModel):
     quiz_id: int
     class_id: int
     subject: str = "Chung"
+    player_name: str = "Học sinh"
     quiz_title: str = Field(min_length=1, max_length=200)
     mode: str = Field("exam", pattern=r"^(exam|game)$")
+    xp: int = Field(0, ge=0)
     correct_count: int = Field(0, ge=0)
     total_count: int = Field(0, ge=0)
     score_text: str = ""
@@ -1293,15 +1301,50 @@ def list_quiz_attempts(class_id: int, subject: str = ""):
     return out
 
 
+@app.get("/api/quiz-leaderboard")
+def quiz_leaderboard(quiz_id: int):
+    with db() as c:
+        rows = c.execute(
+            """
+            SELECT id, player_name, xp, correct_count, total_count, score_text, duration_sec, created_at
+            FROM quiz_attempts
+            WHERE quiz_id=%s AND mode='game'
+            ORDER BY xp DESC, correct_count DESC, duration_sec ASC, id DESC
+            LIMIT 15
+            """,
+            (quiz_id,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        if d.get("created_at"):
+            d["created_at"] = str(d["created_at"])
+        out.append(d)
+    return out
+
+
 @app.post("/api/quiz-attempts", status_code=201)
 def create_quiz_attempt(body: AttemptIn):
     with db() as c:
         cur = c.execute(
             """
-            INSERT INTO quiz_attempts(quiz_id, class_id, subject, quiz_title, mode, correct_count, total_count, score_text, duration_sec, analysis_json)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            INSERT INTO quiz_attempts(quiz_id, class_id, subject, player_name, quiz_title, mode, xp, correct_count, total_count, score_text, duration_sec, analysis_json)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             """,
-            (body.quiz_id, body.class_id, body.subject[:80], body.quiz_title, body.mode, body.correct_count, body.total_count, body.score_text, body.duration_sec, body.analysis_json),
+            (
+                body.quiz_id,
+                body.class_id,
+                body.subject[:80],
+                (body.player_name.strip() or "Học sinh")[:100],
+                body.quiz_title,
+                body.mode,
+                body.xp,
+                body.correct_count,
+                body.total_count,
+                body.score_text,
+                body.duration_sec,
+                body.analysis_json,
+            ),
         )
         return {"id": cur.lastrowid}
 
