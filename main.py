@@ -981,11 +981,12 @@ def get_route(
 
 
 # ---------- Class Quizzes & Warm-up Game ----------
-def _extract_upload_content(filename: str, raw_bytes: bytes):
+def _extract_upload_content(filename: str, raw_bytes: bytes, content_type: str = ""):
     ext = Path(filename or "").suffix.lower()
-    if ext in (".txt", ".md", ".csv", ".json"):
+    ctype = (content_type or "").split(";")[0].strip().lower()
+    if ext in (".txt", ".md", ".csv", ".json") or ctype.startswith("text/"):
         return {"text": raw_bytes.decode("utf-8", errors="ignore"), "inline": None}
-    if ext == ".docx":
+    if ext == ".docx" or ctype == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
         try:
             with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
                 xml_bytes = zf.read("word/document.xml")
@@ -1000,13 +1001,19 @@ def _extract_upload_content(filename: str, raw_bytes: bytes):
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
         ".webp": "image/webp",
+        ".heic": "image/heic",
+        ".heif": "image/heif",
     }
-    if ext in mime_map:
+    supported_ctypes = {"application/pdf", "image/png", "image/jpeg", "image/jpg", "image/webp", "image/heic", "image/heif"}
+    resolved_mime = mime_map.get(ext) or (ctype if ctype in supported_ctypes else "")
+    if resolved_mime == "image/jpg":
+        resolved_mime = "image/jpeg"
+    if resolved_mime:
         return {
             "text": "",
-            "inline": {"mime_type": mime_map[ext], "data": base64.b64encode(raw_bytes).decode("ascii")},
+            "inline": {"mime_type": resolved_mime, "data": base64.b64encode(raw_bytes).decode("ascii")},
         }
-    raise HTTPException(400, "Định dạng file chưa hỗ trợ. Hãy dùng .txt, .md, .docx, .pdf hoặc ảnh (.png, .jpg).")
+    raise HTTPException(400, "Định dạng file chưa hỗ trợ. Hãy dùng .txt, .md, .docx, .pdf hoặc ảnh (.png, .jpg, .heic).")
 
 
 def _call_gemini_parts(
@@ -1138,7 +1145,7 @@ async def upload_materials(
         raw_bytes = await f.read()
         if len(raw_bytes) > 8 * 1024 * 1024:
             raise HTTPException(400, f"File {f.filename} quá lớn (tối đa 8MB)")
-        parsed = _extract_upload_content(f.filename, raw_bytes)
+        parsed = _extract_upload_content(f.filename, raw_bytes, f.content_type or "")
         ext_txt = parsed["text"] or ""
         inline = parsed["inline"]
         mime = inline["mime_type"] if inline else (f.content_type or "text/plain")
@@ -1283,7 +1290,7 @@ async def generate_quiz(
         raw_bytes = await f.read()
         if len(raw_bytes) > 8 * 1024 * 1024:
             raise HTTPException(400, f"File {f.filename} quá lớn (tối đa 8MB)")
-        parsed = _extract_upload_content(f.filename, raw_bytes)
+        parsed = _extract_upload_content(f.filename, raw_bytes, f.content_type or "")
         if parsed["text"]:
             extracted_text = (extracted_text + f"\n\n--- FILE: {f.filename} ---\n" + parsed["text"]).strip()
         if parsed["inline"]:

@@ -1460,7 +1460,8 @@ function stopWarmupGameTimer() {
 }
 
 async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
-  if (!file.type || !file.type.startsWith("image/") || file.size <= 350 * 1024) {
+  const isImage = (file.type && file.type.startsWith("image/")) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(file.name || "");
+  if (!isImage || file.size <= 350 * 1024) {
     return file;
   }
   return new Promise(resolve => {
@@ -1469,6 +1470,7 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
     img.onload = () => {
       URL.revokeObjectURL(url);
       let { width, height } = img;
+      if (!width || !height) { resolve(file); return; }
       if (width > maxDim || height > maxDim) {
         if (width >= height) {
           height = Math.round((height * maxDim) / width);
@@ -1486,8 +1488,8 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
       canvas.toBlob(
         blob => {
           if (!blob) { resolve(file); return; }
-          const outName = file.name.replace(/\.[^.]+$/, "") + ".jpg";
-          resolve(new File([blob], outName, { type: "image/jpeg" }));
+          const base = (file.name || "chup-anh").replace(/\.[^.]+$/, "");
+          resolve(new File([blob], base + ".jpg", { type: "image/jpeg" }));
         },
         "image/jpeg",
         quality
@@ -1495,6 +1497,19 @@ async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
     };
     img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
     img.src = url;
+  });
+}
+
+function normalizeCameraFiles(fileList) {
+  const stamp = Date.now();
+  return [...fileList].map((f, idx) => {
+    const name = f.name || "";
+    if (!name || /^image\.(jpe?g|png|heic|heif)$/i.test(name) || !/\.[a-z0-9]+$/i.test(name)) {
+      const ext = (f.type && f.type.split("/")[1]) || "jpg";
+      const safeExt = ext === "jpeg" ? "jpg" : ext.replace(/[^a-z0-9]/gi, "") || "jpg";
+      return new File([f], `chup-anh-${stamp}-${idx + 1}.${safeExt}`, { type: f.type || "image/jpeg" });
+    }
+    return f;
   });
 }
 
@@ -1757,14 +1772,14 @@ function renderMaterialsPanel(cls) {
       </div>
 
       <div class="quiz-dropzone" id="matDropZone">
-        <input type="file" id="matFileInput" class="hidden" multiple accept=".txt,.md,.csv,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp">
-        <input type="file" id="matCameraInput" class="hidden" accept="image/*" capture="environment">
+        <input type="file" id="matFileInput" class="sr-file-input" multiple accept=".txt,.md,.csv,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp,.heic,.heif">
         <strong>Kéo thả sách, PDF, file Word hoặc ảnh đề vào đây</strong>
         <span>Hỗ trợ .pdf, .docx, .txt, .md, ảnh chụp trang sách / đề gốc</span>
       </div>
 
       <div class="upload-actions-row">
-        <button type="button" class="btn btn-sm btn-soft" id="matCameraBtn">📷 Chụp ảnh trang sách</button>
+        <input type="file" id="matCameraInput" class="sr-file-input" accept="image/*" capture="environment">
+        <label for="matCameraInput" class="btn btn-sm btn-soft" id="matCameraBtn" role="button">📷 Chụp ảnh trang sách</label>
       </div>
       <div class="file-chips-list" id="matFileChips"></div>
 
@@ -1840,9 +1855,8 @@ function bindMaterialsEvents(cls) {
   const fi = $("#matFileInput");
   const cam = $("#matCameraInput");
   dz.onclick = () => fi.click();
-  $("#matCameraBtn").onclick = () => cam.click();
-  fi.onchange = () => { if (fi.files?.length) addMatFiles(fi.files); fi.value = ""; };
-  cam.onchange = () => { if (cam.files?.length) addMatFiles(cam.files); cam.value = ""; };
+  fi.onchange = () => { if (fi.files?.length) addMatFiles([...fi.files]); fi.value = ""; };
+  cam.onchange = () => { if (cam.files?.length) addMatFiles(normalizeCameraFiles(cam.files)); cam.value = ""; };
   dz.ondragover = e => { e.preventDefault(); dz.classList.add("dragover"); };
   dz.ondragleave = () => dz.classList.remove("dragover");
   dz.ondrop = e => { e.preventDefault(); dz.classList.remove("dragover"); if (e.dataTransfer.files?.length) addMatFiles(e.dataTransfer.files); };
@@ -1996,16 +2010,16 @@ function renderQuizDecksAndGeneratorHtml(cls, defaultMode = "exam") {
       </div>
 
       <div class="quiz-dropzone" id="quizDropZone">
-        <input type="file" id="quizFileInput" class="hidden" multiple accept=".txt,.md,.csv,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp">
-        <input type="file" id="quizCameraInput" class="hidden" accept="image/*" capture="environment">
-        <input type="file" id="quizImageInput" class="hidden" multiple accept="image/*">
+        <input type="file" id="quizFileInput" class="sr-file-input" multiple accept=".txt,.md,.csv,.json,.docx,.pdf,.png,.jpg,.jpeg,.webp,.heic,.heif">
         <strong>Kéo thả nhiều file vào đây hoặc bấm để chọn từ thư mục</strong>
         <span>Hỗ trợ .docx, .pdf, .txt, .md, hoặc ảnh chụp đề / bảng từ vựng (tự động lưu vào Kho Tài liệu)</span>
       </div>
 
       <div class="upload-actions-row">
-        <button type="button" class="btn btn-sm btn-soft" id="quizCameraBtn">📷 Chụp ảnh đề / từ vựng</button>
-        <button type="button" class="btn btn-sm btn-ghost" id="quizImageBtn">🖼️ Gửi ảnh từ thư viện</button>
+        <input type="file" id="quizCameraInput" class="sr-file-input" accept="image/*" capture="environment">
+        <input type="file" id="quizImageInput" class="sr-file-input" multiple accept="image/*">
+        <label for="quizCameraInput" class="btn btn-sm btn-soft" id="quizCameraBtn" role="button">📷 Chụp ảnh đề / từ vựng</label>
+        <label for="quizImageInput" class="btn btn-sm btn-ghost" id="quizImageBtn" role="button">🖼️ Gửi ảnh từ thư viện</label>
         ${
           state.materials.length || reusable.length
             ? `<select id="quizReuseSelect" style="width:auto;max-width:310px;font-size:12px;font-weight:600">
@@ -2194,12 +2208,10 @@ function bindQuizGeneratorEvents(cls, defaultMode = "exam") {
   const cam = $("#quizCameraInput");
   const img = $("#quizImageInput");
   dz.onclick = () => fi.click();
-  $("#quizCameraBtn").onclick = () => cam.click();
-  $("#quizImageBtn").onclick = () => img.click();
 
-  fi.onchange = () => { if (fi.files?.length) addFiles(fi.files); fi.value = ""; };
-  cam.onchange = () => { if (cam.files?.length) addFiles(cam.files); cam.value = ""; };
-  img.onchange = () => { if (img.files?.length) addFiles(img.files); img.value = ""; };
+  fi.onchange = () => { if (fi.files?.length) addFiles([...fi.files]); fi.value = ""; };
+  cam.onchange = () => { if (cam.files?.length) addFiles(normalizeCameraFiles(cam.files)); cam.value = ""; };
+  img.onchange = () => { if (img.files?.length) addFiles(normalizeCameraFiles(img.files)); img.value = ""; };
 
   dz.ondragover = e => { e.preventDefault(); dz.classList.add("dragover"); };
   dz.ondragleave = () => dz.classList.remove("dragover");
