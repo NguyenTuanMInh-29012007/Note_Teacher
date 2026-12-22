@@ -2272,32 +2272,26 @@ dialog.modal-map {
 .game-opt.wrong { background: var(--danger-soft); border-color: var(--danger); color: #991B1B; }
 
 /* Responsive (Placed at end so mobile rules always win) */
-@media (min-width: 769px) and (max-width: 1180px) {
-  .topbar {
-    padding: 10px 16px;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .topbar-left {
-    display: contents;
-  }
-  .brand {
-    order: 1;
-  }
-  .topbar-right {
-    order: 2;
-    margin-left: auto;
-    flex-shrink: 0;
-  }
-  .nav-tabs {
-    order: 3;
-    flex: 1 0 100%;
-    justify-content: center;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
+@media (max-width: 1360px) {
+  .topbar { padding: 10px 16px; gap: 12px; flex-wrap: nowrap; }
+  .topbar-left { gap: 14px; min-width: 0; flex: 1; flex-wrap: nowrap; }
+  .brand-sub { display: none; }
+  .month-picker span { display: none; }
+  .nav-tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .nav-tabs::-webkit-scrollbar { display: none; }
-  .nav-tab { white-space: nowrap; }
+  .nav-tab { padding: 7px 10px; font-size: 12.5px; white-space: nowrap; }
+  .topbar-right { gap: 8px; flex-shrink: 0; }
+}
+@media (min-width: 769px) and (max-width: 1080px) {
+  .topbar { padding: 8px 12px; gap: 8px; }
+  .topbar-left { gap: 10px; }
+  .brand-icon { width: 32px; height: 32px; }
+  .brand h1 { font-size: 15px; white-space: nowrap; }
+  .nav-tab { padding: 6px 8px; font-size: 12px; gap: 5px; }
+  .nav-tab svg { display: none; }
+  .month-picker { padding: 4px 8px; }
+  .month-picker input { width: 128px; font-size: 12px; }
+  #addClassBtn { padding: 7px 10px; font-size: 12.5px; white-space: nowrap; }
 }
 @media (max-width: 980px) {
   .kpi-grid { grid-template-columns: repeat(2, 1fr); }
