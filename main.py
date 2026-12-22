@@ -18,7 +18,7 @@ from typing import List, Optional
 import certifi
 import pymysql
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -1566,6 +1566,16 @@ def create_quiz_attempt(body: AttemptIn):
 def delete_quiz_attempt(attempt_id: int):
     with db() as c:
         c.execute("DELETE FROM quiz_attempts WHERE id=%s", (attempt_id,))
+
+
+@app.middleware("http")
+async def add_no_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    p = request.url.path
+    if p == "/" or p.endswith((".html", ".js", ".css")):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+    return response
 
 
 app.mount("/", StaticFiles(directory=BASE / "static", html=True), name="static")
