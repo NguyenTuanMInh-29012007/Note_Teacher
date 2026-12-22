@@ -3,6 +3,7 @@ import calendar
 import io
 import json
 import os
+import random
 import re
 import time
 import urllib.error
@@ -1214,6 +1215,7 @@ async def generate_quiz(
     mcq_count: int = Form(10),
     tf_count: int = Form(4),
     essay_count: int = Form(2),
+    random_new: bool = Form(True),
     files: List[UploadFile] = File(default=[]),
     file: Optional[UploadFile] = File(None),
 ):
@@ -1238,7 +1240,7 @@ async def generate_quiz(
             if mat.get("file_b64") and mat.get("mime_type"):
                 reused_inline = {"mime_type": mat["mime_type"], "data": mat["file_b64"]}
             siblings = c.execute(
-                "SELECT quiz_json FROM quizzes WHERE class_id=%s AND source_name=%s AND source_name != '' ORDER BY id DESC LIMIT 6",
+                "SELECT quiz_json FROM quizzes WHERE class_id=%s AND source_name=%s AND source_name != '' ORDER BY id DESC LIMIT 15",
                 (class_id, reused_source_name),
             ).fetchall()
             for sb in siblings:
@@ -1261,7 +1263,7 @@ async def generate_quiz(
             reused_source_text = prev.get("source_text") or ""
             # Collect existing questions from this deck (and any siblings from the same source_name)
             siblings = c.execute(
-                "SELECT quiz_json FROM quizzes WHERE class_id=%s AND (id=%s OR (source_name=%s AND source_name != '')) ORDER BY id DESC LIMIT 6",
+                "SELECT quiz_json FROM quizzes WHERE class_id=%s AND (id=%s OR (source_name=%s AND source_name != '')) ORDER BY id DESC LIMIT 15",
                 (class_id, reuse_quiz_id, reused_source_name),
             ).fetchall()
             for sb in siblings:
@@ -1364,11 +1366,18 @@ async def generate_quiz(
     user_req = f"\nYÊU CẦU RIÊNG CỦA GIÁO VIÊN: {custom_prompt.strip()}\n" if custom_prompt.strip() else ""
     avoid_dup = ""
     if reused_questions:
-        listed = "\n".join(f"- {q}" for q in reused_questions[:50])
+        listed = "\n".join(f"- {q}" for q in reused_questions[:120])
         avoid_dup = (
             "\nLƯU Ý QUAN TRỌNG (DÙNG LẠI TÀI LIỆU CŨ ĐỂ TẠO ĐỀ MỚI): "
             "Hãy chọn lọc hoặc biên soạn các câu hỏi MỚI KHÁC HOÀN TOÀN với những câu đã tạo trước đây bên dưới:\n"
             f"{listed}\n"
+        )
+    if random_new and clean_scope == "custom":
+        seed_num = random.randint(1000, 9999)
+        avoid_dup += (
+            f"\nCHẾ ĐỘ RANDOM CÂU MỚI (Mã ngẫu nhiên #{seed_num}): "
+            "Hãy bốc NGẪU NHIÊN các câu hỏi từ nhiều phần/vị trí khác nhau trong tài liệu (đầu, giữa, cuối), "
+            "tuyệt đối không chỉ lấy tuần tự các câu đầu tiên, để mỗi lần tạo đề là một bộ câu hỏi mới mẻ, không lặp lại.\n"
         )
 
     if clean_mode == "exam":
@@ -1417,7 +1426,12 @@ async def generate_quiz(
     for ip in inline_parts:
         parts.append({"inline_data": ip})
 
-    ai_raw = _call_gemini_parts(parts, temperature=0.35, max_tokens=8192, json_mode=True)
+    ai_raw = _call_gemini_parts(
+        parts,
+        temperature=0.65 if (random_new and clean_scope == "custom") else 0.35,
+        max_tokens=8192,
+        json_mode=True,
+    )
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", ai_raw.strip(), flags=re.IGNORECASE | re.DOTALL)
     m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
     if not m:

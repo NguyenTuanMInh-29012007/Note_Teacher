@@ -2144,11 +2144,10 @@ function renderQuizDecksAndGeneratorHtml(cls, defaultMode = "exam") {
         <label for="quizCameraInput" class="btn btn-sm btn-soft" id="quizCameraBtn" role="button">📷 Chụp ảnh đề / từ vựng</label>
         <label for="quizImageInput" class="btn btn-sm btn-ghost" id="quizImageBtn" role="button">🖼️ Gửi ảnh từ thư viện</label>
         ${
-          state.materials.length || reusable.length
+          state.materials.length
             ? `<select id="quizReuseSelect" style="width:auto;max-width:310px;font-size:12px;font-weight:600">
-                <option value="">📚 Lấy từ Kho Tài liệu / Đề cũ...</option>
-                ${state.materials.map(m => `<option value="mat:${m.id}">📚 ${esc(m.title)}${m.file_name ? ` (${esc(m.file_name)})` : ""}</option>`).join("")}
-                ${reusable.map(r => `<option value="quiz:${r.id}">♻️ Đề cũ: ${esc(r.source_name || r.title)}</option>`).join("")}
+                <option value="">📚 Lấy từ Kho Tài liệu (${state.materials.length} file)...</option>
+                ${state.materials.map(m => `<option value="mat:${m.id}">📚 ${esc(m.title)}${m.file_name && m.file_name !== m.title ? ` (${esc(m.file_name)})` : ""}</option>`).join("")}
               </select>`
             : ""
         }
@@ -2198,6 +2197,10 @@ function renderQuizDecksAndGeneratorHtml(cls, defaultMode = "exam") {
         </label>
         <label>Số câu Tự luận
           <input id="quizEssayCount" type="number" min="0" max="30" value="2">
+        </label>
+        <label class="random-pick-toggle" style="grid-column:1 / -1">
+          <input type="checkbox" id="quizRandomCheck" checked>
+          <span>🎲 <strong>Random câu mới</strong> — Chọn ngẫu nhiên câu khác, tránh lặp lại các câu đã tạo ở những đề trước từ cùng tài liệu</span>
         </label>
       </div>
 
@@ -2395,6 +2398,7 @@ function bindQuizGeneratorEvents(cls, defaultMode = "exam") {
       fd.append("mcq_count", $("#quizMcqCount").value || "10");
       fd.append("tf_count", $("#quizTfCount").value || "4");
       fd.append("essay_count", $("#quizEssayCount").value || "2");
+      fd.append("random_new", $("#quizRandomCheck")?.checked ? "1" : "0");
 
       for (const f of selectedQuizFiles) {
         const readyFile = await compressImageFile(f);
