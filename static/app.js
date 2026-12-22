@@ -36,6 +36,7 @@ let state = {
   activeQuizId: null,
   quizMode: "list", // "list" | "play" | "game"
   showOverviewTuition: false,
+  showClassTuition: false,
   showReportTuition: false,
 };
 
@@ -359,7 +360,13 @@ function renderClassStatsHtml(c) {
     <div class="stat-box"><b>${c.taught}</b><span>Buổi đã dạy</span></div>
     <div class="stat-box"><b>${c.hours}h</b><span>Tổng giờ dạy</span></div>
     <div class="stat-box"><b>${c.absent}</b><span>Học sinh nghỉ</span></div>
-    <div class="stat-box highlight"><b>${money(c.income)}</b><span>Học phí tháng này</span></div>`;
+    <div class="stat-box highlight">
+      <button type="button" class="fee-eye-btn report-eye-btn" id="toggleClassTuitionBtn" title="${state.showClassTuition ? "Ẩn học phí" : "Hiện học phí"}" aria-label="${state.showClassTuition ? "Ẩn học phí" : "Hiện học phí"}">
+        ${eyeIconSvg(state.showClassTuition)}
+      </button>
+      <b>${state.showClassTuition ? money(c.income) : "•••••• đ"}</b>
+      <span>Học phí tháng này</span>
+    </div>`;
 }
 
 function renderSessionFilterTabsHtml(sessions) {
@@ -601,6 +608,15 @@ function bindClassesTabEvents(selected) {
     if (e.target.closest("#toggleOverviewTuitionBtn")) {
       state.showOverviewTuition = !state.showOverviewTuition;
       $("#kpiGrid").innerHTML = renderKpiHtml();
+    }
+  });
+  $("#classDetailBox")?.addEventListener("click", e => {
+    if (e.target.closest("#toggleClassTuitionBtn")) {
+      state.showClassTuition = !state.showClassTuition;
+      const cls = state.classes.find(c => c.id === state.selectedClassId);
+      if (cls && $("#classStatsRow")) {
+        $("#classStatsRow").innerHTML = renderClassStatsHtml(cls);
+      }
     }
   });
   $("#asideAddClass")?.addEventListener("click", () => openClassModal());

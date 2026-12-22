@@ -436,6 +436,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   margin-top: 16px;
 }
 .stat-box {
+  position: relative;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 10px;
