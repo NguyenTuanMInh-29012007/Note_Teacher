@@ -961,6 +961,52 @@ dialog.modal::backdrop { background: rgba(15, 23, 42, 0.5); backdrop-filter: blu
   border-bottom-left-radius: 4px;
 }
 .ai-msg.loading { color: var(--muted); font-style: italic; }
+.ai-heading {
+  font-weight: 800;
+  font-size: 13.5px;
+  color: var(--primary-dark);
+  margin: 8px 0 4px;
+}
+.ai-heading:first-child { margin-top: 0; }
+.ai-li {
+  position: relative;
+  padding-left: 14px;
+  margin: 3px 0;
+}
+.ai-li::before {
+  content: "•";
+  position: absolute;
+  left: 2px;
+  color: var(--primary);
+  font-weight: 800;
+}
+.ai-code {
+  background: #0F172A;
+  color: #E2E8F0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-x: auto;
+  margin: 6px 0;
+  white-space: pre;
+}
+.ai-inline-code {
+  background: #F1F5F9;
+  color: #0F766E;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ai-math {
+  font-family: "Cambria Math", "Times New Roman", Georgia, serif;
+  font-weight: 600;
+  color: #0F172A;
+  padding: 0 2px;
+}
 
 .ai-nav-links {
   display: flex;

@@ -1412,17 +1412,69 @@ function renderAiMessages() {
   box.scrollTop = box.scrollHeight;
 }
 
+function formatMathExpr(expr) {
+  let s = esc(expr.trim());
+  s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '<span class="frac"><span class="frac-num">$1</span><span class="frac-den">$2</span></span>');
+  s = s.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
+  const reps = [
+    [/\\approx/g, "≈"], [/\\times/g, "×"], [/\\div/g, "÷"], [/\\cdot/g, "·"],
+    [/\\leq?/g, "≤"], [/\\geq?/g, "≥"], [/\\neq/g, "≠"], [/\\pm/g, "±"],
+    [/\\infty/g, "∞"], [/\\to|\\rightarrow/g, "→"], [/\\log/g, "log"], [/\\ln/g, "ln"],
+    [/\\sin/g, "sin"], [/\\cos/g, "cos"], [/\\tan/g, "tan"], [/\\pi/g, "π"],
+  ];
+  for (const [re, ch] of reps) s = s.replace(re, ch);
+  s = s.replace(/\^\{([^{}]+)\}/g, "<sup>$1</sup>").replace(/\^([A-Za-z0-9]+)/g, "<sup>$1</sup>");
+  s = s.replace(/_\{([^{}]+)\}/g, "<sub>$1</sub>").replace(/_([A-Za-z0-9]+)/g, "<sub>$1</sub>");
+  return `<span class="ai-math">${s}</span>`;
+}
+
 function formatAiText(raw) {
   const links = [];
-  const cleaned = String(raw || "").replace(/\[\[nav:([^|\]]+)\|([^\]]+)\]\]/g, (_, target, label) => {
+  let text = String(raw || "").replace(/\[\[nav:([^|\]]+)\|([^\]]+)\]\]/g, (_, target, label) => {
     if (!links.some(x => x.target === target && x.label === label)) {
       links.push({ target: target.trim(), label: label.trim() });
     }
     return "";
+  }).trim();
+
+  const blocks = [];
+  text = text.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, (_, code) => {
+    const idx = blocks.length;
+    blocks.push(`<pre class="ai-code"><code>${esc(code.replace(/\n$/, ""))}</code></pre>`);
+    return `\u0000BLK${idx}\u0000`;
   });
-  let html = esc(cleaned.trim());
+
+  const inlines = [];
+  text = text.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = inlines.length;
+    inlines.push(`<code class="ai-inline-code">${esc(code)}</code>`);
+    return `\u0000INL${idx}\u0000`;
+  });
+
+  const maths = [];
+  text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => {
+    const idx = maths.length;
+    maths.push(`<div style="margin:4px 0">${formatMathExpr(m)}</div>`);
+    return `\u0000MTH${idx}\u0000`;
+  });
+  text = text.replace(/\$([^$\n]+?)\$/g, (_, m) => {
+    const idx = maths.length;
+    maths.push(formatMathExpr(m));
+    return `\u0000MTH${idx}\u0000`;
+  });
+
+  let html = esc(text);
+  html = html.replace(/^#{1,4}\s+(.+)$/gm, '<div class="ai-heading">$1</div>');
+  html = html.replace(/^\s*[-*•]\s+(.+)$/gm, '<div class="ai-li">$1</div>');
   html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
   html = html.replace(/\n/g, "<br>");
+  html = html.replace(/(<br>)+(?=<div class="ai-(?:heading|li)">|\u0000BLK)/g, "");
+  html = html.replace(/(<\/div>)(<br>)+/g, "$1");
+  html = html.replace(/\u0000MTH(\d+)\u0000/g, (_, i) => maths[Number(i)] || "");
+  html = html.replace(/\u0000INL(\d+)\u0000/g, (_, i) => inlines[Number(i)] || "");
+  html = html.replace(/\u0000BLK(\d+)\u0000/g, (_, i) => blocks[Number(i)] || "");
+  html = html.replace(/(<\/pre>)(<br>)+/g, "$1");
   return { html, links };
 }
 
@@ -2425,12 +2477,24 @@ function renderAnalysisItemsHtml(items) {
 
 function fmtMath(t) {
   let s = esc(t ?? "");
-  // Convert fractions like 3/-7, -3/7, x/4, 15/20, (a+b)/c into stacked horizontal-bar fractions
-  s = s.replace(/(?<![:\w\/])(-?\(?[A-Za-z0-9.,+−\-]+\)?)\s*\/\s*(-?\(?[A-Za-z0-9.,+−\-]+\)?)(?![\w\/])/g, (full, num, den) => {
-    // Skip dates like 20/12/2026 (20/12 already won't match because of /2026, and 4-digit year > 1000)
+  const makeFrac = (num, den) => `<span class="frac"><span class="frac-num">${num}</span><span class="frac-den">${den}</span></span>`;
+  // 1. LaTeX \frac{a}{b}
+  s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, n, d) => makeFrac(n.trim(), d.trim()));
+  // 2. Fractions wrapped in outer parentheses like (-4/5) or (15/16)
+  s = s.replace(/\(\s*(-?[A-Za-z0-9.,]+)\s*\/\s*(-?[A-Za-z0-9.,]+)\s*\)/g, (full, num, den) => {
     if (/^\d{4}$/.test(den)) return full;
-    return `<span class="frac"><span class="frac-num">${num}</span><span class="frac-den">${den}</span></span>`;
+    const frac = makeFrac(num, den);
+    return num.startsWith("-") || den.startsWith("-") ? `(${frac})` : frac;
   });
+  // 3. Fractions with individually parenthesized numerator/denominator like (-4)/(5) or (-4)/5
+  s = s.replace(/(?<![:\w\/])(\(-?[A-Za-z0-9.,+−\-]+\)|-?[A-Za-z0-9.,]+)\s*\/\s*(\(-?[A-Za-z0-9.,+−\-]+\)|-?[A-Za-z0-9.,]+)(?![\w\/])/g, (full, num, den) => {
+    const cleanN = num.startsWith("(") && num.endsWith(")") ? num.slice(1, -1) : num;
+    const cleanD = den.startsWith("(") && den.endsWith(")") ? den.slice(1, -1) : den;
+    if (/^\d{4}$/.test(cleanD)) return full;
+    return makeFrac(cleanN, cleanD);
+  });
+  // 4. Clean multiplication sign between math terms/fractions
+  s = s.replace(/\s\*\s/g, " × ");
   return s;
 }
 
