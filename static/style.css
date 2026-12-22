@@ -887,6 +887,7 @@ dialog.modal::backdrop { background: rgba(15, 23, 42, 0.5); backdrop-filter: blu
   justify-content: space-between;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 .ai-chat-title { display: flex; align-items: center; gap: 10px; }
 .ai-chat-title strong { display: block; font-size: 14px; }
@@ -916,7 +917,10 @@ dialog.modal::backdrop { background: rgba(15, 23, 42, 0.5); backdrop-filter: blu
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
   flex-shrink: 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
+.ai-quick-prompts::-webkit-scrollbar { display: none; }
 .ai-chip {
   white-space: nowrap;
   border: 1px solid var(--border);
@@ -931,7 +935,10 @@ dialog.modal::backdrop { background: rgba(15, 23, 42, 0.5); backdrop-filter: blu
 
 .ai-messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -2232,6 +2239,33 @@ dialog.modal-map {
 .game-opt.wrong { background: var(--danger-soft); border-color: var(--danger); color: #991B1B; }
 
 /* Responsive (Placed at end so mobile rules always win) */
+@media (min-width: 769px) and (max-width: 1180px) {
+  .topbar {
+    padding: 10px 16px;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .topbar-left {
+    display: contents;
+  }
+  .brand {
+    order: 1;
+  }
+  .topbar-right {
+    order: 2;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .nav-tabs {
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .nav-tabs::-webkit-scrollbar { display: none; }
+  .nav-tab { white-space: nowrap; }
+}
 @media (max-width: 980px) {
   .kpi-grid { grid-template-columns: repeat(2, 1fr); }
   .workspace { grid-template-columns: 1fr; }
@@ -2316,7 +2350,10 @@ dialog.modal-map {
   }
   .ai-chatbox {
     position: fixed;
-    inset: 0;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: auto;
     width: 100%;
     height: 100dvh;
     max-height: 100dvh;
@@ -2324,13 +2361,8 @@ dialog.modal-map {
     border: 0;
     z-index: 80;
   }
-  .ai-chat-head {
-    padding: calc(12px + env(safe-area-inset-top, 0px)) 14px 12px;
-  }
-  .ai-chat-title small { display: block; }
-  .ai-quick-prompts { padding: 8px 12px; }
-  .ai-messages { padding: 12px; gap: 10px; }
   .ai-input-bar {
+    flex-shrink: 0;
     padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
   }
   .ai-input-bar input { font-size: 16px; min-height: 44px; padding: 10px 12px; }

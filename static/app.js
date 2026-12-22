@@ -1511,15 +1511,36 @@ async function sendAiMessage(text) {
   }
 }
 
+function syncAiViewport() {
+  const box = $("#aiChatBox");
+  if (!box) return;
+  if (window.innerWidth <= 768 && !box.classList.contains("hidden") && window.visualViewport) {
+    const vv = window.visualViewport;
+    box.style.height = `${Math.round(vv.height)}px`;
+    box.style.top = `${Math.round(vv.offsetTop)}px`;
+    const msgs = $("#aiMessages");
+    if (msgs) msgs.scrollTop = msgs.scrollHeight;
+  } else {
+    box.style.height = "";
+    box.style.top = "";
+  }
+}
+
+window.visualViewport?.addEventListener("resize", syncAiViewport);
+window.visualViewport?.addEventListener("scroll", syncAiViewport);
+window.addEventListener("resize", syncAiViewport);
+
 $("#aiFab").onclick = () => {
   $("#aiChatBox").classList.remove("hidden");
   $("#aiFab").classList.add("hidden");
   renderAiMessages();
+  syncAiViewport();
   $("#aiInput").focus();
 };
 $("#aiCloseBtn").onclick = () => {
   $("#aiChatBox").classList.add("hidden");
   $("#aiFab").classList.remove("hidden");
+  syncAiViewport();
 };
 $("#aiClearBtn").onclick = () => {
   aiHistory = [];
