@@ -2507,8 +2507,8 @@ function fmtMath(t) {
     const frac = makeFrac(num, den);
     return num.startsWith("-") || den.startsWith("-") ? `(${frac})` : frac;
   });
-  // 3. Fractions with individually parenthesized numerator/denominator like (-4)/(5) or (-4)/5
-  s = s.replace(/(?<![:\w\/])(\(-?[A-Za-z0-9.,+−\-]+\)|-?[A-Za-z0-9.,]+)\s*\/\s*(\(-?[A-Za-z0-9.,+−\-]+\)|-?[A-Za-z0-9.,]+)(?![\w\/])/g, (full, num, den) => {
+  // 3. Fractions with individually parenthesized numerator/denominator like (-4)/(5) or (n + 1)/(n + 2)
+  s = s.replace(/(?<![:\w\/])(\([^()\n]+\)|-?[A-Za-z0-9.,]+)\s*\/\s*(\([^()\n]+\)|-?[A-Za-z0-9.,]+)(?![\w\/])/g, (full, num, den) => {
     const cleanN = num.startsWith("(") && num.endsWith(")") ? num.slice(1, -1) : num;
     const cleanD = den.startsWith("(") && den.endsWith(")") ? den.slice(1, -1) : den;
     if (/^\d{4}$/.test(cleanD)) return full;

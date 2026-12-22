@@ -1338,15 +1338,28 @@ async def generate_quiz(
         )
 
     if clean_scope == "full":
-        count_desc = (
-            "CHẾ ĐỘ FULL THEO TÀI LIỆU/ẢNH: Hãy trích xuất / tạo ĐẦY ĐỦ TẤT CẢ các câu hỏi hoặc toàn bộ từ vựng/kiến thức có trong tài liệu hoặc ảnh đã tải lên "
-            "(phân loại vào 3 mảng mcq, tf, essay tương ứng; không bỏ sót mục nào)."
-        )
+        if clean_mode == "exam":
+            count_desc = (
+                "CHẾ ĐỘ FULL THEO TÀI LIỆU/ẢNH: Hãy trích xuất / tạo ĐẦY ĐỦ TẤT CẢ các câu hỏi có trong tài liệu hoặc ảnh đã tải lên "
+                "(phân loại vào 3 mảng mcq, tf, essay tương ứng; mỗi câu trong tf giữ đủ 4 ý a, b, c, d; không bỏ sót mục nào)."
+            )
+        else:
+            count_desc = (
+                "CHẾ ĐỘ FULL THEO TÀI LIỆU/ẢNH: Hãy trích xuất / tạo ĐẦY ĐỦ TẤT CẢ các câu hỏi hoặc toàn bộ từ vựng/kiến thức có trong tài liệu hoặc ảnh đã tải lên "
+                "(phân loại vào 3 mảng mcq, tf, essay tương ứng; không bỏ sót mục nào)."
+            )
     else:
-        count_desc = (
-            f"Số lượng yêu cầu: {mcq_n} câu trắc nghiệm (mcq, answer là chỉ số 0..3), "
-            f"{tf_n} câu đúng/sai (tf, answer là true/false), {essay_n} câu tự luận (essay)."
-        )
+        if clean_mode == "exam":
+            count_desc = (
+                f"Số lượng yêu cầu: {mcq_n} câu trắc nghiệm (mcq, answer là chỉ số 0..3), "
+                f"{tf_n} câu đúng/sai (MỖI phần tử trong mảng tf BẮT BUỘC phải có 'items' gồm ĐỦ 4 ý a, b, c, d), "
+                f"{essay_n} câu tự luận (essay)."
+            )
+        else:
+            count_desc = (
+                f"Số lượng yêu cầu: {mcq_n} câu trắc nghiệm (mcq, answer là chỉ số 0..3), "
+                f"{tf_n} câu đúng/sai độc lập (tf, mỗi phần tử gồm q, answer true/false, explain), {essay_n} câu tự luận (essay)."
+            )
 
     user_req = f"\nYÊU CẦU RIÊNG CỦA GIÁO VIÊN: {custom_prompt.strip()}\n" if custom_prompt.strip() else ""
     avoid_dup = ""
@@ -1369,7 +1382,10 @@ async def generate_quiz(
             '    ]}\n'
             "  ],\n"
         )
-        tf_note = "Lưu ý: mỗi phần tử trong 'tf' là 1 câu hỏi gồm 4 ý a, b, c, d (chuẩn đề thi mới). "
+        tf_note = (
+            "QUAN TRỌNG: Trong đề thi, MỖI phần tử trong mảng 'tf' BẮT BUỘC phải là 1 câu hỏi gồm trường 'items' chứa ĐỦ 4 ý 'a', 'b', 'c', 'd' (chuẩn đề thi mới). "
+            "Tuyệt đối KHÔNG trả về phần tử 'tf' chỉ có 1 ý hoặc thiếu 'items'. Nếu đề gốc thiếu ý, hãy biên soạn thêm cho đủ 4 ý a, b, c, d cùng chủ đề. "
+        )
     else:
         tf_schema = (
             '  "tf": [\n'
