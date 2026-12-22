@@ -2519,6 +2519,23 @@ function fmtMath(t) {
   return s;
 }
 
+function fmtEssay(t) {
+  const html = fmtMath(t);
+  const parts = html.split(/(?:^|(?<=[\s:;.]))(?=[a-e]\)\s)/i);
+  if (parts.length <= 1) return html;
+  return parts
+    .map(p => p.trim())
+    .filter(Boolean)
+    .map(p => {
+      const m = p.match(/^([a-e]\))\s*([\s\S]*)$/i);
+      if (m) {
+        return `<div class="essay-sub-line"><strong>${m[1]}</strong> ${m[2]}</div>`;
+      }
+      return `<div class="essay-stem-line">${p}</div>`;
+    })
+    .join("");
+}
+
 function renderQuizPlayer(ws, cls, qz) {
   stopWarmupGameTimer();
   const mcq = qz.quiz?.mcq || [];
@@ -2645,10 +2662,10 @@ function renderQuizPlayer(ws, cls, qz) {
                      <span class="quiz-q-badge">Câu ${mcq.length + tf.length + i + 1}</span>
                      <span style="font-size:12px;color:var(--muted);font-weight:600">Tự luận</span>
                    </div>
-                   <div class="quiz-q-text">${fmtMath(item.q)}</div>
+                   <div class="quiz-q-text">${fmtEssay(item.q)}</div>
                    <textarea class="essay-lined" data-essay-input="${i}" rows="5" placeholder="Viết bài làm tự luận tại đây..."></textarea>
                    <div class="quiz-explain hidden" data-essay-ans="${i}">
-                     <strong>Gợi ý đáp án:</strong> ${fmtMath(item.sample_answer || "")}
+                     <strong>Gợi ý đáp án:</strong> ${fmtEssay(item.sample_answer || "")}
                    </div>
                  </div>`
                  )
@@ -2662,6 +2679,10 @@ function renderQuizPlayer(ws, cls, qz) {
       </div>
 
       <aside class="exam-nav-panel">
+        <div class="exam-nav-timer">
+          <span>${limitMin > 0 ? "⏱ Còn lại" : "⏱ Thời gian"}</span>
+          <strong id="examNavClock">${limitMin > 0 ? fmtClock(remainingSec) : "00:00"}</strong>
+        </div>
         <h4>Bảng câu hỏi (${navItems.length})</h4>
         <div class="qnav-legend">
           <span><i class="qnav-dot" style="background:var(--primary)"></i>Đã làm</span>
@@ -2820,15 +2841,20 @@ function renderQuizPlayer(ws, cls, qz) {
   examTimerId = setInterval(() => {
     elapsedSec++;
     const clk = $("#examClock");
+    const navClk = $("#examNavClock");
     if (limitMin > 0) {
       remainingSec--;
-      if (clk) clk.textContent = fmtClock(Math.max(0, remainingSec));
+      const tStr = fmtClock(Math.max(0, remainingSec));
+      if (clk) clk.textContent = tStr;
+      if (navClk) navClk.textContent = tStr;
       if (remainingSec <= 0) {
         toast("Đã hết giờ làm bài! Hệ thống tự động nộp bài.", "warn");
         doGrade();
       }
-    } else if (clk) {
-      clk.textContent = fmtClock(elapsedSec);
+    } else {
+      const tStr = fmtClock(elapsedSec);
+      if (clk) clk.textContent = tStr;
+      if (navClk) navClk.textContent = tStr;
     }
   }, 1000);
 
