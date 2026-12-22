@@ -753,10 +753,43 @@ dialog.modal::backdrop { background: rgba(15, 23, 42, 0.5); backdrop-filter: blu
   margin-bottom: 22px;
 }
 .report-box {
+  position: relative;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px;
   text-align: center;
+}
+.fee-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.15s ease;
+}
+.fee-eye-btn:hover {
+  color: var(--primary-dark);
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+}
+.fee-eye-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.report-eye-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  background: rgba(255, 255, 255, 0.85);
 }
 .report-box b { display: block; font-size: 20px; color: var(--ink); }
 .report-box.fee { background: var(--primary-soft); border-color: var(--primary-border); }

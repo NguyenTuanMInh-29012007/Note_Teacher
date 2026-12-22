@@ -35,7 +35,14 @@ let state = {
   quizAttempts: [],
   activeQuizId: null,
   quizMode: "list", // "list" | "play" | "game"
+  showOverviewTuition: false,
+  showReportTuition: false,
 };
+
+const eyeIconSvg = visible =>
+  visible
+    ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`
+    : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
 
 const esc = t =>
   String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -209,9 +216,14 @@ function renderKpiHtml() {
         <div class="kpi-sub">Tính trên các buổi đã dạy &amp; dạy bù</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Tổng học phí tháng</div>
-        <div class="kpi-value money">${money(totalIncome)}</div>
-        <div class="kpi-sub">Đã thu: ${money(paidIncome)} · Chưa thu: ${money(totalIncome - paidIncome)}</div>
+        <div class="kpi-label">
+          <span>Tổng học phí tháng</span>
+          <button type="button" class="fee-eye-btn" id="toggleOverviewTuitionBtn" title="${state.showOverviewTuition ? "Ẩn học phí" : "Hiện học phí"}" aria-label="${state.showOverviewTuition ? "Ẩn học phí" : "Hiện học phí"}">
+            ${eyeIconSvg(state.showOverviewTuition)}
+          </button>
+        </div>
+        <div class="kpi-value money">${state.showOverviewTuition ? money(totalIncome) : "•••••• đ"}</div>
+        <div class="kpi-sub">${state.showOverviewTuition ? `Đã thu: ${money(paidIncome)} · Chưa thu: ${money(totalIncome - paidIncome)}` : "Đã thu: •••• · Chưa thu: ••••"}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Số lớp đang quản lý</div>
@@ -585,6 +597,12 @@ function bindClassDetailEvents(selected) {
 }
 
 function bindClassesTabEvents(selected) {
+  $("#kpiGrid")?.addEventListener("click", e => {
+    if (e.target.closest("#toggleOverviewTuitionBtn")) {
+      state.showOverviewTuition = !state.showOverviewTuition;
+      $("#kpiGrid").innerHTML = renderKpiHtml();
+    }
+  });
   $("#asideAddClass")?.addEventListener("click", () => openClassModal());
   $("#classSearchInput")?.addEventListener("input", e => {
     state.classSearch = e.target.value;
@@ -898,8 +916,14 @@ function renderReportTab() {
       <div class="report-summary-boxes">
         <div class="report-box"><b>${cls.taught}</b><span>Số buổi đã học</span></div>
         <div class="report-box"><b>${cls.absent}</b><span>Số buổi nghỉ</span></div>
-        <div class="report-box"><b>${money(cls.fee)}</b><span>Học phí / buổi</span></div>
-        <div class="report-box fee"><b>${money(cls.income)}</b><span>Tổng học phí</span></div>
+        <div class="report-box" id="reportFeePerSessionBox"><b>${state.showReportTuition ? money(cls.fee) : "•••••• đ"}</b><span>Học phí / buổi</span></div>
+        <div class="report-box fee" id="reportTotalFeeBox">
+          <button type="button" class="fee-eye-btn report-eye-btn no-print" id="toggleReportTuitionBtn" title="${state.showReportTuition ? "Ẩn học phí" : "Hiện học phí"}" aria-label="${state.showReportTuition ? "Ẩn học phí" : "Hiện học phí"}">
+            ${eyeIconSvg(state.showReportTuition)}
+          </button>
+          <b>${state.showReportTuition ? money(cls.income) : "•••••• đ"}</b>
+          <span>Tổng học phí</span>
+        </div>
       </div>
 
       <h3 style="margin:0 0 10px;font-size:15px">Chi tiết các buổi học trong tháng</h3>
@@ -936,6 +960,16 @@ function renderReportTab() {
     </article>
   `;
 
+  $("#toggleReportTuitionBtn").onclick = () => {
+    state.showReportTuition = !state.showReportTuition;
+    const btn = $("#toggleReportTuitionBtn");
+    btn.innerHTML = eyeIconSvg(state.showReportTuition);
+    const label = state.showReportTuition ? "Ẩn học phí" : "Hiện học phí";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    $("#reportFeePerSessionBox b").textContent = state.showReportTuition ? money(cls.fee) : "•••••• đ";
+    $("#reportTotalFeeBox b").textContent = state.showReportTuition ? money(cls.income) : "•••••• đ";
+  };
   $("#reportClassSelect").onchange = e => {
     state.reportClassId = Number(e.target.value);
     renderReportTab();
