@@ -354,7 +354,10 @@ def create_student(body: StudentIn):
 @app.put("/api/students/{student_id}")
 def update_student(student_id: int, body: StudentIn):
     with db() as c:
-        cur = c.execute(
+        old = c.execute("SELECT name FROM students WHERE id=%s", (student_id,)).fetchone()
+        if not old:
+            raise HTTPException(404, "Học sinh không tồn tại")
+        c.execute(
             """
             UPDATE students
             SET name=%s, grade=%s, phone=%s, parent_name=%s, parent_phone=%s, address=%s, note=%s
@@ -362,9 +365,12 @@ def update_student(student_id: int, body: StudentIn):
             """,
             (body.name, body.grade, body.phone, body.parent_name, body.parent_phone, body.address, body.note, student_id),
         )
-        if cur.rowcount == 0:
-            raise HTTPException(404, "Học sinh không tồn tại")
         c.execute("UPDATE classes SET student=%s WHERE student_id=%s", (body.name, student_id))
+        if (old.get("name") or "").strip():
+            c.execute(
+                "UPDATE classes SET student_id=%s, student=%s WHERE student_id IS NULL AND LOWER(TRIM(student))=LOWER(TRIM(%s))",
+                (student_id, body.name, old["name"]),
+            )
     return {"ok": True}
 
 
@@ -410,19 +416,44 @@ def summary(month: str = ""):
     return out
 
 
+def _resolve_and_sync_student(c, student_id: Optional[int], raw_name: str, address: str = ""):
+    clean_name = (raw_name or "").strip()
+    if student_id:
+        st = c.execute("SELECT id, name, address FROM students WHERE id=%s", (student_id,)).fetchone()
+        if st:
+            final_name = clean_name or st["name"]
+            if clean_name and clean_name != st["name"]:
+                c.execute("UPDATE students SET name=%s WHERE id=%s", (clean_name, student_id))
+                c.execute("UPDATE classes SET student=%s WHERE student_id=%s", (clean_name, student_id))
+            if address and not (st.get("address") or "").strip():
+                c.execute("UPDATE students SET address=%s WHERE id=%s", (address, student_id))
+            return student_id, final_name
+    if clean_name:
+        existing = c.execute(
+            "SELECT id, name, address FROM students WHERE LOWER(TRIM(name))=LOWER(TRIM(%s)) LIMIT 1",
+            (clean_name,),
+        ).fetchone()
+        if existing:
+            if address and not (existing.get("address") or "").strip():
+                c.execute("UPDATE students SET address=%s WHERE id=%s", (address, existing["id"]))
+            return existing["id"], existing["name"]
+        cur = c.execute(
+            "INSERT INTO students(name, address) VALUES(%s,%s)",
+            (clean_name, address),
+        )
+        return cur.lastrowid, clean_name
+    return None, ""
+
+
 @app.post("/api/classes", status_code=201)
 def create_class(body: ClassIn):
     _validate_slots(body.schedules)
     with db() as c:
-        student_name = body.student
-        if body.student_id:
-            st = c.execute("SELECT name FROM students WHERE id=%s", (body.student_id,)).fetchone()
-            if st and not student_name:
-                student_name = st["name"]
+        student_id, student_name = _resolve_and_sync_student(c, body.student_id, body.student, body.address)
 
         cur = c.execute(
             "INSERT INTO classes(name, student_id, student, subject, fee, color, address, note) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-            (body.name, body.student_id, student_name, body.subject, body.fee, body.color, body.address, body.note),
+            (body.name, student_id, student_name, body.subject, body.fee, body.color, body.address, body.note),
         )
         class_id = cur.lastrowid
 
@@ -459,11 +490,7 @@ def update_class(class_id: int, body: ClassIn):
         if not exists:
             raise HTTPException(404, "Lớp không tồn tại")
 
-        student_name = body.student
-        if body.student_id:
-            st = c.execute("SELECT name FROM students WHERE id=%s", (body.student_id,)).fetchone()
-            if st and not student_name:
-                student_name = st["name"]
+        student_id, student_name = _resolve_and_sync_student(c, body.student_id, body.student, body.address)
 
         c.execute(
             """
@@ -471,7 +498,7 @@ def update_class(class_id: int, body: ClassIn):
             SET name=%s, student_id=%s, student=%s, subject=%s, fee=%s, color=%s, address=%s, note=%s
             WHERE id=%s
             """,
-            (body.name, body.student_id, student_name, body.subject, body.fee, body.color, body.address, body.note, class_id),
+            (body.name, student_id, student_name, body.subject, body.fee, body.color, body.address, body.note, class_id),
         )
         c.execute("DELETE FROM schedules WHERE class_id=%s", (class_id,))
         for s in body.schedules:

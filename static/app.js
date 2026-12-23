@@ -1106,34 +1106,6 @@ async function openClassModal(cls = null) {
         populateWardSelect(matchedProv.name, matchedWard);
         const streetParts = parts.filter(x => x !== matchedProv.name && x !== matchedWard);
         $("#classStreetInput").value = streetParts.join(", ");
-      } else if (isSpace) {
-        const planetPos = [
-          { left: "26%", top: "24%", deg: "-32deg" },
-          { left: "74%", top: "24%", deg: "32deg" },
-          { left: "26%", top: "54%", deg: "-50deg" },
-          { left: "74%", top: "54%", deg: "50deg" },
-        ];
-        const rocketEl = $("#spaceRocket");
-        if (rocketEl && pickedIdx >= 0 && planetPos[pickedIdx]) {
-          const p = planetPos[pickedIdx];
-          rocketEl.style.left = p.left;
-          rocketEl.style.top = p.top;
-          rocketEl.style.transform = `translate(-50%, -50%) rotate(${p.deg}) scale(${isRight ? 1.08 : 0.9})`;
-        }
-      } else if (isFishing) {
-        const linePos = [
-          { left: "28%", height: "86px", deg: "18deg" },
-          { left: "72%", height: "86px", deg: "-18deg" },
-          { left: "28%", height: "152px", deg: "10deg" },
-          { left: "72%", height: "152px", deg: "-10deg" },
-        ];
-        const hookEl = $("#fishingLineHook");
-        if (hookEl && pickedIdx >= 0 && linePos[pickedIdx]) {
-          const lp = linePos[pickedIdx];
-          hookEl.style.left = lp.left;
-          hookEl.style.height = lp.height;
-          hookEl.style.transform = `rotate(${lp.deg})`;
-        }
       } else {
         $("#classStreetInput").value = cls.address;
       }
@@ -2964,7 +2936,7 @@ function renderWarmupGame(ws, cls, qz) {
     fishing: { icon: "🎣", name: "Câu Cá Đại Dương", desc: "Thả câu săn cá vàng & kho báu tri thức" },
   };
   const MASCOTS = ["🦊", "🐰", "🐼", "🐱", "🐸"];
-  let playerName = localStorage.getItem("nt_player") || cls.student || "Học sinh";
+  let playerName = cls.student || localStorage.getItem(`nt_player_${cls.id}`) || "Học sinh";
   let mascot = localStorage.getItem("nt_mascot") || "🦊";
   let gameType = localStorage.getItem("nt_gametype") || "climb";
 
@@ -3164,7 +3136,7 @@ function renderWarmupGame(ws, cls, qz) {
 
     $("#startClimbBtn").onclick = () => {
       playerName = $("#gamePlayerInput").value.trim() || cls.student || "Học sinh";
-      localStorage.setItem("nt_player", playerName);
+      localStorage.setItem(`nt_player_${cls.id}`, playerName);
       totalLimitMin = Math.max(0, Math.min(180, Number($("#gameTimeLimitInput").value) || 0));
       totalClockSec = totalLimitMin > 0 ? totalLimitMin * 60 : 0;
       startedAt = Date.now();
